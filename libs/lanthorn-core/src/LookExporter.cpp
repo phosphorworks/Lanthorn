@@ -313,7 +313,7 @@ void sanitizeAndRewriteWallpaperPaths(QJsonObject& settings, const QString& oldP
         QJsonObject cleanedWallpapers;
         if (!oldPath.isEmpty() && !newPath.isEmpty() && settings.value(QLatin1String("wallpapers")).isObject()) {
             const QJsonObject wallpapers = settings.value(QLatin1String("wallpapers")).toObject();
-            for (auto it = wallpapers.cbegin(); it != wallpapers.cend(); ++it) {
+            for (auto it = wallpapers.constBegin(); it != wallpapers.constEnd(); ++it) {
                 if (!it.value().isObject()) {
                     continue;
                 }
