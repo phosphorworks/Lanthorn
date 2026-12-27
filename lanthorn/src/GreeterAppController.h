@@ -82,7 +82,7 @@ struct ShotState
 /// Application-layer QML facade composing `LanthornCore::GreeterModel` with
 /// Phosphor kiosk IPC, logind session power controls, UPower battery readout,
 /// NetworkManager status, wall clock, look/palette loading, and wash math.
-class GreeterAppController final : public QObject
+class GreeterAppController : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
