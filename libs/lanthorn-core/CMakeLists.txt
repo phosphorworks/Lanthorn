@@ -98,24 +98,6 @@ set_target_properties(LanthornCore PROPERTIES
     VISIBILITY_INLINES_HIDDEN ON
 )
 
-install(TARGETS LanthornCore
-    EXPORT LanthornCoreTargets
-    LIBRARY DESTINATION ${KDE_INSTALL_LIBDIR}
-    ARCHIVE DESTINATION ${KDE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${KDE_INSTALL_BINDIR}
-)
-install(DIRECTORY include/LanthornCore
-    DESTINATION ${KDE_INSTALL_INCLUDEDIR}
-)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lanthorncore_export.h"
-    DESTINATION ${KDE_INSTALL_INCLUDEDIR}/LanthornCore
-)
-install(EXPORT LanthornCoreTargets
-    FILE LanthornCoreTargets.cmake
-    NAMESPACE LanthornCore::
-    DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/LanthornCore
-)
-
 include(CMakePackageConfigHelpers)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/LanthornCoreConfig.cmake.in"
@@ -127,11 +109,49 @@ write_basic_package_version_file(
     VERSION ${LANTHORNCORE_VERSION}
     COMPATIBILITY SameMajorVersion
 )
-install(FILES
-    "${CMAKE_CURRENT_BINARY_DIR}/LanthornCoreConfig.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/LanthornCoreConfigVersion.cmake"
-    DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/LanthornCore
-)
+
+if(COMMAND phosphor_install_targets)
+    phosphor_install_targets(TARGETS LanthornCore EXPORT LanthornCoreTargets)
+    phosphor_install_devel(DIRECTORY include/LanthornCore
+        DESTINATION ${KDE_INSTALL_INCLUDEDIR}
+    )
+    phosphor_install_devel(FILES "${CMAKE_CURRENT_BINARY_DIR}/lanthorncore_export.h"
+        DESTINATION ${KDE_INSTALL_INCLUDEDIR}/LanthornCore
+    )
+    phosphor_install_devel(EXPORT LanthornCoreTargets
+        FILE LanthornCoreTargets.cmake
+        NAMESPACE LanthornCore::
+        DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/LanthornCore
+    )
+    phosphor_install_devel(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/LanthornCoreConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/LanthornCoreConfigVersion.cmake"
+        DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/LanthornCore
+    )
+else()
+    install(TARGETS LanthornCore
+        EXPORT LanthornCoreTargets
+        LIBRARY DESTINATION ${KDE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${KDE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${KDE_INSTALL_BINDIR}
+    )
+    install(DIRECTORY include/LanthornCore
+        DESTINATION ${KDE_INSTALL_INCLUDEDIR}
+    )
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lanthorncore_export.h"
+        DESTINATION ${KDE_INSTALL_INCLUDEDIR}/LanthornCore
+    )
+    install(EXPORT LanthornCoreTargets
+        FILE LanthornCoreTargets.cmake
+        NAMESPACE LanthornCore::
+        DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/LanthornCore
+    )
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/LanthornCoreConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/LanthornCoreConfigVersion.cmake"
+        DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/LanthornCore
+    )
+endif()
 
 # Tests
 
