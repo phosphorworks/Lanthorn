@@ -1,19 +1,31 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import QtQuick
-import QtQuick.Controls
+pragma ComponentBehavior: Bound
 
-ApplicationWindow {
+import QtQuick
+import Phosphor.Design
+import org.phosphor_works.lanthorn
+
+Window {
     id: root
 
-    width: 640
-    height: 480
+    property GreeterAppController greeter: null
+    property string outputName: ""
+    property string colorScheme: "dark"
+
+    width: 1280
+    height: 800
     visible: true
+    color: Theme.desktop
     title: Qt.application.displayName
 
-    Label {
-        anchors.centerIn: parent
-        text: Qt.application.displayName + " " + Qt.application.version
+    GreeterScreen {
+        id: screen
+
+        anchors.fill: parent
+        greeter: root.greeter
+        outputName: root.outputName
+        colorScheme: root.colorScheme
     }
 }

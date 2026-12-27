@@ -18,9 +18,7 @@
 
 namespace LanthornCore {
 
-namespace {
-
-constexpr qint64 kMaxManifestBytes = 1024 * 1024;
+namespace detail {
 
 class WidgetFactory final : public PhosphorRegistry::IFactoryBase
 {
@@ -76,6 +74,12 @@ private:
     GreeterLayoutEntry m_entry;
 };
 
+} // namespace detail
+
+namespace {
+
+constexpr qint64 kMaxManifestBytes = 1024 * 1024;
+
 bool isSafeId(const QString& id)
 {
     if (id.isEmpty() || id == QLatin1String(".") || id == QLatin1String("..")) {
@@ -120,8 +124,8 @@ QStringList parsePlaces(const QJsonObject& obj)
 
 struct GreeterRegistry::Impl
 {
-    PhosphorRegistry::Registry<WidgetFactory> widgets;
-    PhosphorRegistry::Registry<LayoutFactory> layouts;
+    PhosphorRegistry::Registry<detail::WidgetFactory> widgets;
+    PhosphorRegistry::Registry<detail::LayoutFactory> layouts;
     QHash<QString, QString> failedLayouts;
     QList<PackageLoadError> packageErrors;
 };
@@ -143,7 +147,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Centered"),
             .minimumSize = QSize{},
             .bare = false,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/layouts/Centered.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/layouts/Centered.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -152,7 +156,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Side panel"),
             .minimumSize = QSize(720, 520),
             .bare = false,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/layouts/Side.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/layouts/Side.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -161,7 +165,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Minimal"),
             .minimumSize = QSize(560, 420),
             .bare = true,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/layouts/Minimal.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/layouts/Minimal.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -170,7 +174,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Fallback"),
             .minimumSize = QSize{},
             .bare = false,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/layouts/Fallback.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/layouts/Fallback.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -185,7 +189,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Clock"),
             .places = {QStringLiteral("free"), QStringLiteral("bar")},
             .hasPanel = false,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/widgets/ClockWidget.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/widgets/ClockWidget.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -194,7 +198,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Account"),
             .places = {QStringLiteral("free")},
             .hasPanel = false,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/widgets/UserWidget.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/widgets/UserWidget.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -203,7 +207,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Session"),
             .places = {QStringLiteral("bar")},
             .hasPanel = true,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/widgets/SessionWidget.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/widgets/SessionWidget.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -212,7 +216,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Power"),
             .places = {QStringLiteral("bar")},
             .hasPanel = true,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/widgets/PowerWidget.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/widgets/PowerWidget.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -221,7 +225,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Keyboard layout"),
             .places = {QStringLiteral("bar")},
             .hasPanel = true,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/widgets/KeyboardWidget.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/widgets/KeyboardWidget.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -230,7 +234,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Accessibility"),
             .places = {QStringLiteral("bar")},
             .hasPanel = true,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/widgets/AccessWidget.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/widgets/AccessWidget.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -239,7 +243,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Computer"),
             .places = {QStringLiteral("bar"), QStringLiteral("free")},
             .hasPanel = false,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/widgets/HostWidget.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/widgets/HostWidget.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -248,7 +252,7 @@ void GreeterRegistry::registerBuiltins()
             .name = QStringLiteral("Status"),
             .places = {QStringLiteral("bar"), QStringLiteral("free")},
             .hasPanel = false,
-            .qmlSource = QStringLiteral("qrc:/qt/qml/Lanthorn/widgets/StatusWidget.qml"),
+            .qmlSource = QStringLiteral("qrc:/qt/qml/org/phosphor_works/lanthorn/widgets/StatusWidget.qml"),
             .builtin = true,
             .packageId = {},
         },
@@ -265,7 +269,7 @@ bool GreeterRegistry::registerWidget(const GreeterWidgetEntry& entry, bool repla
     }
     const auto policy =
         replace ? PhosphorRegistry::DuplicatePolicy::Replace : PhosphorRegistry::DuplicatePolicy::Reject;
-    return m_impl->widgets.registerFactory(std::make_shared<WidgetFactory>(entry), entry.packageId, policy);
+    return m_impl->widgets.registerFactory(std::make_shared<detail::WidgetFactory>(entry), entry.packageId, policy);
 }
 
 bool GreeterRegistry::registerLayout(const GreeterLayoutEntry& entry, bool replace)
@@ -280,7 +284,7 @@ bool GreeterRegistry::registerLayout(const GreeterLayoutEntry& entry, bool repla
     const auto policy =
         replace ? PhosphorRegistry::DuplicatePolicy::Replace : PhosphorRegistry::DuplicatePolicy::Reject;
     const bool registered =
-        m_impl->layouts.registerFactory(std::make_shared<LayoutFactory>(entry), entry.packageId, policy);
+        m_impl->layouts.registerFactory(std::make_shared<detail::LayoutFactory>(entry), entry.packageId, policy);
     if (registered) {
         m_impl->failedLayouts.remove(entry.id);
     }
@@ -309,7 +313,7 @@ QList<GreeterWidgetEntry> GreeterRegistry::widgets() const
 {
     QList<GreeterWidgetEntry> out;
     out.reserve(m_impl->widgets.size());
-    m_impl->widgets.forEach([&out](const std::shared_ptr<WidgetFactory>& factory) {
+    m_impl->widgets.forEach([&out](const std::shared_ptr<detail::WidgetFactory>& factory) {
         out.append(factory->entry());
     });
     return out;
@@ -319,7 +323,7 @@ QList<GreeterLayoutEntry> GreeterRegistry::layouts() const
 {
     QList<GreeterLayoutEntry> out;
     out.reserve(m_impl->layouts.size());
-    m_impl->layouts.forEach([&out](const std::shared_ptr<LayoutFactory>& factory) {
+    m_impl->layouts.forEach([&out](const std::shared_ptr<detail::LayoutFactory>& factory) {
         out.append(factory->entry());
     });
     return out;
