@@ -38,16 +38,21 @@ foreach(_qml_file IN LISTS _lanthorn_qml_files)
     )
 endforeach()
 
-set(_lanthorn_qml_import_paths)
-if(PhosphorDesign_STATIC_QML_IMPORT_PATH)
-    list(APPEND _lanthorn_qml_import_paths IMPORT_PATH "${PhosphorDesign_STATIC_QML_IMPORT_PATH}")
-endif()
+set(_lanthorn_qml_import_paths "${CMAKE_BINARY_DIR}/qml")
+foreach(_import_path IN ITEMS
+    "${PhosphorDesign_STATIC_QML_IMPORT_PATH}"
+    "${PhosphorShellPower_STATIC_QML_IMPORT_PATH}"
+    "${PhosphorSurfaceQuick_STATIC_QML_IMPORT_PATH}")
+    if(_import_path AND NOT _import_path IN_LIST _lanthorn_qml_import_paths)
+        list(APPEND _lanthorn_qml_import_paths "${_import_path}")
+    endif()
+endforeach()
 
 qt_add_library(lanthorn_ui STATIC)
 qt_add_qml_module(lanthorn_ui
     URI org.phosphor_works.lanthorn
     VERSION 1.0
-    ${_lanthorn_qml_import_paths}
+    IMPORT_PATH ${_lanthorn_qml_import_paths}
     DEPENDENCIES
         Phosphor.Design
         Phosphor.Power

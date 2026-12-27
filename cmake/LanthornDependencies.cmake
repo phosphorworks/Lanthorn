@@ -10,19 +10,22 @@
 #
 # How each archive is obtained, in order:
 #
-#   1. PHOSPHOR_DEPS_ARCHIVES names a directory holding the archives under their
+#   1. PHOSPHOR_LIBS_INSTALLED=ON links an installed phosphor-libs built from
+#      the pinned commit instead of compiling its tree. It unpacks the archive
+#      only for the shared CMake modules (PhosphorSuite and test helpers).
+#   2. PHOSPHOR_DEPS_ARCHIVES names a directory holding the archives under their
 #      FILE names: these and phosphor-libs'. Each is checked against its SHA-256
 #      and extracted into the build tree. Nothing is downloaded and CPM is never
 #      loaded, so this is the path an offline packaging build takes.
-#   2. PHOSPHOR_LIBS_GIT_REF, PHOSPHOR_COMPONENTS_GIT_REF or
+#   3. PHOSPHOR_LIBS_GIT_REF, PHOSPHOR_COMPONENTS_GIT_REF or
 #      PHOSPHOR_SHELL_LIBS_GIT_REF names a branch, tag or commit. CPM clones
 #      that library at that ref instead of its pinned archive, for building
 #      against a library change before it is pinned.
-#   3. Otherwise CPM.cmake (pinned by hash) downloads the pinned archive once
+#   4. Otherwise CPM.cmake (pinned by hash) downloads the pinned archive once
 #      into CPM_SOURCE_CACHE, .cache/cpm at this repository's root unless the
 #      cache variable or the environment variable says otherwise.
 #
-# CPM's own override applies to 2 and 3: -DCPM_phosphor-libs_SOURCE=<dir>,
+# CPM's own override applies to 3 and 4: -DCPM_phosphor-libs_SOURCE=<dir>,
 # -DCPM_phosphor-components_SOURCE=<dir> and
 # -DCPM_phosphor-shell-libs_SOURCE=<dir> build local checkouts, such as the
 # sibling repositories, in place of either.
@@ -246,21 +249,55 @@ function(lanthorn_fetch_dependency name)
     set(${name}_SOURCE_DIR "${${name}_SOURCE_DIR}" PARENT_SCOPE)
 endfunction()
 
+option(PHOSPHOR_LIBS_INSTALLED
+    "Link an installed phosphor-libs, built from the pinned commit, instead of building the pinned tree" OFF)
+
+# The CMake packages of the installed phosphor-libs that Lanthorn,
+# LanthornCore, phosphor-design, and the selected phosphor-shell-libs
+# sub-libraries link.
+set(LANTHORN_PHOSPHOR_PACKAGES
+    PhosphorDBus
+    PhosphorFsLoader
+    PhosphorIpc
+    PhosphorLayer
+    PhosphorLayoutApi
+    PhosphorPackages
+    PhosphorPaths
+    PhosphorProtocol
+    PhosphorRegistry
+    PhosphorRendering
+    PhosphorShaders
+    PhosphorSurface
+    PhosphorSurfaceQuick
+    PhosphorWayland
+)
+
 # lanthorn_add_phosphor_libraries()
 #
 # Adds phosphor-libs, phosphor-components (libs/phosphor-design), and only the
 # phosphor-shell-libs sub-libraries Lanthorn links. Leaves
 # PHOSPHOR_LIBS_SOURCE_DIR and PHOSPHOR_LIBS_CMAKE_DIR set in the caller's
 # scope, and adds PHOSPHOR_LIBS_CMAKE_DIR to CMAKE_MODULE_PATH.
+#
+# With PHOSPHOR_LIBS_INSTALLED, it finds the installed packages of
+# phosphor-libs (LANTHORN_PHOSPHOR_PACKAGES) instead of building the tree. It
+# unpacks the pinned archive only for its CMake modules (install and test
+# helpers).
 macro(lanthorn_add_phosphor_libraries)
     # phosphor-packages is built only when an app opts in before adding phosphor-libs.
     set(PHOSPHOR_LIBS_PACKAGES ON)
-    if(TARGET PhosphorIpc)
+    if(TARGET PhosphorIpc::PhosphorIpc AND TARGET PhosphorPackages::PhosphorPackages)
         # A superbuild added phosphor-libs already.
-        if(NOT TARGET PhosphorPackages)
-            message(FATAL_ERROR "phosphor-libs is in this build without phosphor-packages. Set "
-                                "PHOSPHOR_LIBS_PACKAGES to ON before the first app adds the tree.")
-        endif()
+    elseif(TARGET PhosphorIpc)
+        message(FATAL_ERROR "phosphor-libs is in this build without phosphor-packages. Set "
+                            "PHOSPHOR_LIBS_PACKAGES to ON before the first app adds the tree.")
+    elseif(PHOSPHOR_LIBS_INSTALLED)
+        foreach(_l_package IN LISTS LANTHORN_PHOSPHOR_PACKAGES)
+            find_package(${_l_package} CONFIG REQUIRED)
+        endforeach()
+        message(STATUS "Lanthorn: links installed phosphor-libs in ${PhosphorPaths_DIR}")
+        lanthorn_fetch_dependency(phosphor-libs)
+        set(PHOSPHOR_LIBS_CMAKE_DIR "${phosphor-libs_SOURCE_DIR}/cmake")
     elseif(PHOSPHOR_DEPS_ARCHIVES)
         lanthorn_fetch_dependency(phosphor-libs)
         add_subdirectory("${phosphor-libs_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_deps/phosphor-libs-build")
