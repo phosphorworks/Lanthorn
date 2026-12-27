@@ -9,6 +9,7 @@
 #include <LanthornCore/GreeterRegistry.h>
 #include <LanthornCore/PathSafety.h>
 #include <LanthornCore/SessionCatalog.h>
+#include <LanthornCore/ShaderPackCatalog.h>
 #include <LanthornCore/UserCatalog.h>
 
 #include <QObject>
@@ -53,6 +54,9 @@ class LANTHORNCORE_EXPORT GreeterModel : public QObject
     Q_PROPERTY(QString failedModError READ failedModError NOTIFY failedModChanged)
     Q_PROPERTY(QString activeLookPath READ activeLookPath NOTIFY activeLookPathChanged)
     Q_PROPERTY(bool accountLooks READ accountLooks NOTIFY accountLooksChanged)
+    Q_PROPERTY(QString activeShaderPackId READ activeShaderPackId NOTIFY shaderPackChanged)
+    Q_PROPERTY(QStringList availableShaderPacks READ availableShaderPacks NOTIFY shaderPackChanged)
+    Q_PROPERTY(QStringList shaderPackErrors READ shaderPackErrors NOTIFY shaderPackChanged)
 
 public:
     explicit GreeterModel(QObject* parent = nullptr);
@@ -70,6 +74,8 @@ public:
     [[nodiscard]] UserCatalog& userCatalog();
     [[nodiscard]] GreeterRegistry& registry();
     [[nodiscard]] const GreeterRegistry& registry() const;
+    [[nodiscard]] ShaderPackCatalog& shaderPackCatalog();
+    [[nodiscard]] const ShaderPackCatalog& shaderPackCatalog() const;
     [[nodiscard]] GreetdClient* greetdClient() const;
 
     // Property getters.
@@ -98,6 +104,9 @@ public:
     [[nodiscard]] QString failedModError() const;
     [[nodiscard]] QString activeLookPath() const;
     [[nodiscard]] bool accountLooks() const;
+    [[nodiscard]] QString activeShaderPackId() const;
+    [[nodiscard]] QStringList availableShaderPacks() const;
+    [[nodiscard]] QStringList shaderPackErrors() const;
 
     // QML-invokable actions.
     Q_INVOKABLE void initialize();
@@ -115,6 +124,7 @@ public:
     Q_INVOKABLE void setReducedMotion(bool enabled);
     Q_INVOKABLE void clearErrorOnEdit();
     Q_INVOKABLE void reportModLoadFailure(const QString& modName, const QString& reason);
+    Q_INVOKABLE void recordShaderPackError(const QString& reason);
 
 Q_SIGNALS:
     void usersChanged();
@@ -135,6 +145,7 @@ Q_SIGNALS:
     void failedModChanged();
     void activeLookPathChanged();
     void accountLooksChanged();
+    void shaderPackChanged();
     void refused();
     void handoffReady();
 
@@ -174,6 +185,7 @@ private:
     SessionCatalog m_sessionCatalog;
     UserCatalog m_userCatalog;
     GreeterRegistry m_registry;
+    ShaderPackCatalog m_shaderPackCatalog;
     GreetdClient* m_greetd = nullptr;
 
     QList<UserEntry> m_userEntries;
@@ -201,6 +213,8 @@ private:
     QString m_failedModError;
     QString m_activeLookPath;
     bool m_accountLooks = true;
+    QString m_activeShaderPackId;
+    QStringList m_shaderPackErrors;
 
     bool m_initialized = false;
     bool m_authSessionActive = false;

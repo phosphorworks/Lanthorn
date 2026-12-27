@@ -77,6 +77,11 @@ Item {
         function onCurrentSessionChanged(): void {
             layout._syncSessionPicker();
         }
+
+        function onActiveInputFieldChanged(): void {
+            if (layout.greeter && !layout.greeter.captureMode && layout.greeter.activeInputField === "draft")
+                field.forceActiveFocus();
+        }
     }
 
     Column {
@@ -119,6 +124,8 @@ Item {
                     enabled: !layout._busy
                     Accessible.role: Accessible.EditableText
                     Accessible.name: qsTr("User name")
+                    onActiveFocusChanged: if (activeFocus && layout.greeter)
+                        layout.greeter.activeInputField = "username"
                     onTextEdited: {
                         if (!layout.greeter)
                             return;
@@ -146,6 +153,8 @@ Item {
                     enabled: !layout._busy && (!layout.greeter || layout.greeter.phase !== "locked")
                     Accessible.role: Accessible.EditableText
                     Accessible.name: placeholderText
+                    onActiveFocusChanged: if (activeFocus && layout.greeter)
+                        layout.greeter.activeInputField = "draft"
                     onTextEdited: if (layout.greeter)
                         layout.greeter.draft = text
                     onAccepted: if (layout.greeter)

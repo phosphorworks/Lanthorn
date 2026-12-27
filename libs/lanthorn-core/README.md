@@ -18,7 +18,9 @@
 | `LanthornCore::SessionCatalog` | Discovers Wayland and X11 `.desktop` sessions and stores per-user last selections. |
 | `LanthornCore::UserCatalog` | Lists loginable accounts, active `logind` sessions, and vetted per-user looks. |
 | `LanthornCore::GreeterConfig` | Reads vetted system configuration and persists accessibility toggles atomically. |
-| `LanthornCore::GreeterRegistry` | Registers built-in and system-mod layouts and widgets with size and failure fallback. |
+| `LanthornCore::GreeterRegistry` | Registers built-in and system-mod layouts and widgets with `PhosphorPackages` vetting and fallback. |
+| `LanthornCore::ShaderPackCatalog` | Discovers vetted system surface shader packs and composes `PhosphorSurface` stage maps. |
+| `LanthornCore::LookExporter` (`exportLookFromPreset`) | Exports a Lambent appearance preset and local wallpaper atomically into a greeter-readable look directory. |
 | `LanthornCore::GreeterModel` | Exposes greeter state, PAM prompts, and actions to QML layouts and widgets. |
 | `LanthornCore::version()` | Returns the version of the library. |
 
@@ -39,6 +41,9 @@ model.initialize();
 ## Dependencies
 
 - Qt 6 Core
+- Qt 6 Gui
 - Qt 6 Network
 - Qt 6 DBus
+- `PhosphorPackages` from `phosphor-libs`
 - `PhosphorRegistry` from `phosphor-libs`
+- `PhosphorSurface` from `phosphor-libs`

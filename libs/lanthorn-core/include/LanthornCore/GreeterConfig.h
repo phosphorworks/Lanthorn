@@ -19,6 +19,7 @@ struct LANTHORNCORE_EXPORT GreeterConfig
 {
     QString layout = QStringLiteral("centered");
     QString lookPath;
+    QString shaderPack;
     bool hideUsers = false;
     bool accountLooks = true;
     QStringList modSearchPaths = defaultModSearchPaths();

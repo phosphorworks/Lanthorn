@@ -54,6 +54,8 @@ Item {
         Surface {
             id: card
 
+            property bool shaderAnchor: true
+
             anchors.horizontalCenter: parent.horizontalCenter
             padding: Metrics.padCard
             height: implicitHeight

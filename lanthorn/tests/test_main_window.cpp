@@ -20,6 +20,7 @@
 Q_IMPORT_QML_PLUGIN(org_phosphor_works_lanthornPlugin)
 Q_IMPORT_QML_PLUGIN(Phosphor_DesignPlugin)
 Q_IMPORT_QML_PLUGIN(Phosphor_PowerPlugin)
+Q_IMPORT_QML_PLUGIN(org_phosphor_surfacePlugin)
 
 class TestMainWindow : public QObject
 {

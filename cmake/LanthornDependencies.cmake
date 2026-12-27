@@ -253,8 +253,14 @@ endfunction()
 # PHOSPHOR_LIBS_SOURCE_DIR and PHOSPHOR_LIBS_CMAKE_DIR set in the caller's
 # scope, and adds PHOSPHOR_LIBS_CMAKE_DIR to CMAKE_MODULE_PATH.
 macro(lanthorn_add_phosphor_libraries)
+    # phosphor-packages is built only when an app opts in before adding phosphor-libs.
+    set(PHOSPHOR_LIBS_PACKAGES ON)
     if(TARGET PhosphorIpc)
         # A superbuild added phosphor-libs already.
+        if(NOT TARGET PhosphorPackages)
+            message(FATAL_ERROR "phosphor-libs is in this build without phosphor-packages. Set "
+                                "PHOSPHOR_LIBS_PACKAGES to ON before the first app adds the tree.")
+        endif()
     elseif(PHOSPHOR_DEPS_ARCHIVES)
         lanthorn_fetch_dependency(phosphor-libs)
         add_subdirectory("${phosphor-libs_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_deps/phosphor-libs-build")

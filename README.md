@@ -8,8 +8,9 @@ Moddable Wayland greeter for greetd and Phosphor.
 ## Features
 
 - Authenticate users through greetd and launch Wayland or X11 sessions on Phosphor.
-- Customize the login screen with system-installed widgets, themes, layouts, and shader packs.
-- Fall back to a built-in login layout if a mod fails to load.
+- Customize the login screen with system-installed widgets, themes, layouts, and vetted shader packs.
+- Export Lambent appearance presets into greeter-readable look directories with `lanthorn --export-look`.
+- Type credentials with an accessible on-screen keyboard and fall back to a built-in layout if a mod fails.
 
 ## Install
 
@@ -26,8 +27,11 @@ cmake --install build-release
 cmake --workflow --preset dev
 ```
 
-This command configures into `build/`, builds and runs the tests. It needs CMake 3.25, Ninja, Qt 6.11 and the KDE
-Extra CMake Modules. The first configure downloads the pinned phosphor-libs.
+This command configures into `build/`, builds, and runs the tests. It needs CMake 3.25, Ninja, Qt 6.11 (including private headers), the KDE Extra CMake Modules, Wayland client libraries, and `libarchive` 3.6 or newer. The first configure downloads the pinned `phosphor-libs`.
+
+## Documentation
+
+- [Architecture](docs/architecture.md) covers runtime topology, package vetting, shader packs, look export, and limits.
 
 ## Contributing
 

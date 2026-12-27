@@ -26,9 +26,11 @@ The repository splits into two layers:
 | `GreetdClient` | Connects to `GREETD_SOCK` over a Unix domain socket. Speaks `greetd-ipc(7)` with a 4-byte native-endian length prefix and UTF-8 JSON payloads. |
 | `SessionCatalog` | Scans Wayland and X11 `.desktop` directories, parses `Exec`, qualifies IDs by kind, and sorts Phosphor Wayland sessions first. `LastSessionStore` saves per-user choices atomically. |
 | `UserCatalog` | Queries `org.freedesktop.Accounts` on the system bus with a `/etc/passwd` fallback. Queries `org.freedesktop.login1` for active graphical sessions and resolves vetted per-user looks. |
-| `GreeterConfig` | Reads `/etc/lanthorn/config.json` after path vetting. `AccessibilityPrefsStore` persists accessibility toggles atomically to `<stateDir>/accessibility.json` using `QSaveFile`. |
-| `GreeterRegistry` | Stores layout and widget descriptors in `PhosphorRegistry::Registry`. Registers built-ins, vets and loads system packages, and resolves layouts for screen size and failures. |
-| `GreeterModel` | Provides the `QObject` facade for QML widgets and drives the multi-step PAM conversation through `GreetdClient`. |
+| `GreeterConfig` | Reads `/etc/lanthorn/config.json` after path vetting, including optional `shaderPack`. `AccessibilityPrefsStore` saves accessibility toggles atomically to `<stateDir>/accessibility.json`. |
+| `GreeterRegistry` | Stores layouts and widgets in `PhosphorRegistry::Registry`. Vets system packages with `PathSafety` and `PhosphorPackages` before registration. |
+| `ShaderPackCatalog` | Discovers surface shader packs from vetted `shaderPackPaths`, validates all pack files, and composes `PhosphorSurface` stage maps. |
+| `LookExporter` | Exports a Lambent `AppearanceStore` JSON preset and local wallpaper atomically into a greeter-readable look directory. |
+| `GreeterModel` | Exposes greeter state and shader diagnostics to QML widgets and drives multi-step PAM flows through `GreetdClient`. |
 
 ## PAM conversation and secret handling
 
@@ -52,7 +54,36 @@ All system configuration, mod packages, and exported user looks pass through `Pa
 - No directory or file is group-writable or world-writable.
 - Every package manifest (`package.json`) and QML entrypoint stays strictly inside its vetted package root directory.
 
-`GreeterRegistry::loadSystemPackages()` rejects any unvetted directory, manifest, or QML entrypoint and records a `PackageLoadError`.
+`GreeterRegistry::loadSystemPackages()` validates every vetted system package directory through `PhosphorPackages::Manifest::parse()` and `lanthornPackageProfile()`:
+
+- Allowed permissions are `greeter.layout`, `greeter.widget`, and `greeter.shader`.
+- Allowed code suffixes are `.qml`, `.js`, `.glsl`, `.frag`, and `.vert`.
+- Packages that declare layouts must declare `greeter.layout`. Packages that declare widgets must declare `greeter.widget`.
+- Any disallowed permission, library package, executable file, native or WASM binary, `#!` script, symlink, or special file fails package loading and records a `PackageLoadError`.
+
+## System shader packs
+
+`ShaderPackCatalog` discovers surface shader packs only from vetted `shaderPackPaths` (`/usr/share/lanthorn/shaders` and `/usr/local/share/lanthorn/shaders`). It never reads `$HOME` or `$XDG_CONFIG_HOME`.
+
+For each pack, `ShaderPackCatalog` vets `metadata.json` and every referenced shader, buffer pass, preview, and texture with `LanthornCore::resolveContainmentPath()`, `vetSystemFile()`, and `lanthornPackageProfile().checkFile()`. Built-in buffer tokens resolve only inside `<searchPath>/shared/`. `GreeterConfig::shaderPack` selects an active pack by ID.
+
+Surface shaders stay disabled in `Fallback.qml`, whenever `failed` is true, and whenever `highContrast` is true. Shader load or compile errors record diagnostics without blocking login.
+
+## Exporting a Lambent look
+
+Users export a Lambent appearance preset for the greeter with `lanthorn --export-look <preset.json> --target <dir>`. `LanthornCore::exportLookFromPreset()` runs headless with no window:
+
+1. Validate a regular JSON object preset up to `64 KiB` with `version` `1` and an object `settings`.
+2. Create or open the target directory with mode `0755` via fd-pinned `openat`, `mkdirat`, and `fchmod`, rejecting any symlink component.
+3. If `settings` names a local regular wallpaper between `1` byte and `64 MiB`, copy it atomically as `wallpaper.<ext>` with `fchmod(0644)`.
+4. Rewrite matching wallpaper paths inside `settings` to the exported file and strip uncopied `$HOME` wallpaper paths.
+5. Commit the updated `appearance.json` atomically with `fchmod(0644)` and remove stale `wallpaper.<ext>` files from the target directory.
+
+## On-screen keyboard
+
+`ScreenKeyboard.qml` renders an accessible on-screen keyboard at the bottom of the active output whenever `screenKeyboard` is true. Secondary outputs never show the keyboard.
+
+The keyboard works in regular layouts and in `Fallback.qml`. Keys provide letter, shift, and number or symbol layers, plus Backspace, Clear, Space, Hide, and Submit. Keys never steal keyboard focus from the active input field. They call `GreeterAppController::appendKeyText()`, `backspaceInput()`, `clearInput()`, and `submit()` without logging typed characters. Every key exposes `Accessible.Button` and an accessible name, and respects `reducedMotion`.
 
 ## Fallback layout and screen sizing
 
@@ -94,6 +125,12 @@ Because SDDM cannot provide multi-step PAM, a vetted C++ extension registry, or 
 | Incoming `greetd` frame | `1` byte to `1048576` bytes (`1 MiB`) | `GreetdClient` emits `protocolError()` and disconnects. |
 | Outgoing `greetd` frame | `1048576` bytes (`1 MiB`) | `GreetdClient` wipes secret bytes, emits `protocolError()`, and disconnects. |
 | Outgoing `greetd` queue | `32` pending requests | `GreetdClient` wipes secret bytes, emits `protocolError()`, and disconnects. |
-| System config and `package.json` | `1048576` bytes (`1 MiB`) | `GreeterConfig` and `GreeterRegistry` reject the file with an error. |
+| System `config.json` | `1048576` bytes (`1 MiB`) | `GreeterConfig` rejects the file with an error. |
+| System `package.json` | `65536` bytes (`64 KiB`) | `GreeterRegistry` rejects the manifest via `PhosphorPackages::Manifest` and records a `PackageLoadError`. |
+| System package contents | `8192` entries, `1024` files, `4 MiB` per file, `32 MiB` total, depth `16` | `GreeterRegistry` rejects the package and records a `PackageLoadError`. |
+| Shader pack `metadata.json` | `1048576` bytes (`1 MiB`) | `ShaderPackCatalog` rejects the pack and records a `ShaderPackLoadError`. |
+| Shader pack referenced file | `4194304` bytes (`4 MiB`) | `ShaderPackCatalog` rejects the pack and records a `ShaderPackLoadError`. |
+| `--export-look` preset JSON | At most `65536` bytes (`64 KiB`) | `LookExporter` falls back to compact JSON or rejects the preset with status `1`. |
+| `--export-look` wallpaper file | `1` byte to `67108864` bytes (`64 MiB`) | `LookExporter` rejects the wallpaper without writing target files. |
 | `LastSessionStore` and `AccessibilityPrefsStore` reads | `1048576` bytes (`1 MiB`) | Stores ignore oversized files and return defaults or empty state. |
 | `/etc/passwd` fallback UID range | `1000` through `65533` | `UserCatalog` skips accounts outside this range, empty usernames, and `nologin`, `false`, `sync`, `halt`, `shutdown`, or empty shells. |

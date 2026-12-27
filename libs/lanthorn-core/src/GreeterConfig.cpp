@@ -135,6 +135,14 @@ std::expected<GreeterConfig, QString> GreeterConfig::load(const QString& configP
     GreeterConfig cfg;
 
     readOptionalNonEmptyString(root, QLatin1String("layout"), cfg.layout, cfg.warnings);
+    if (root.contains(QLatin1String("shaderPack"))) {
+        const QJsonValue v = root.value(QLatin1String("shaderPack"));
+        if (!v.isString()) {
+            cfg.warnings.append(QStringLiteral("Ignored 'shaderPack': expected a string"));
+        } else {
+            cfg.shaderPack = v.toString().trimmed();
+        }
+    }
     readOptionalBool(root, QLatin1String("hideUsers"), cfg.hideUsers, cfg.warnings);
     readOptionalBool(root, QLatin1String("accountLooks"), cfg.accountLooks, cfg.warnings);
     cfg.modSearchPaths = readStringArray(root, QLatin1String("modSearchPaths"), cfg.modSearchPaths, cfg.warnings);

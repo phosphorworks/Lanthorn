@@ -25,9 +25,15 @@ endif()
 
 include(GenerateExportHeader)
 
-find_package(Qt6 ${LANTHORNCORE_QT_MIN} REQUIRED COMPONENTS Core Network DBus)
+find_package(Qt6 ${LANTHORNCORE_QT_MIN} REQUIRED COMPONENTS Core Gui Network DBus)
+if(NOT TARGET PhosphorPackages::PhosphorPackages)
+    find_package(PhosphorPackages CONFIG REQUIRED)
+endif()
 if(NOT TARGET PhosphorRegistry::PhosphorRegistry)
     find_package(PhosphorRegistry CONFIG REQUIRED)
+endif()
+if(NOT TARGET PhosphorSurface::PhosphorSurface)
+    find_package(PhosphorSurface CONFIG REQUIRED)
 endif()
 
 add_library(LanthornCore SHARED
@@ -35,16 +41,20 @@ add_library(LanthornCore SHARED
     include/LanthornCore/GreeterConfig.h
     include/LanthornCore/GreeterModel.h
     include/LanthornCore/GreeterRegistry.h
+    include/LanthornCore/LookExporter.h
     include/LanthornCore/PathSafety.h
     include/LanthornCore/SessionCatalog.h
+    include/LanthornCore/ShaderPackCatalog.h
     include/LanthornCore/UserCatalog.h
     include/LanthornCore/Version.h
     src/GreetdClient.cpp
     src/GreeterConfig.cpp
     src/GreeterModel.cpp
     src/GreeterRegistry.cpp
+    src/LookExporter.cpp
     src/PathSafety.cpp
     src/SessionCatalog.cpp
+    src/ShaderPackCatalog.cpp
     src/UserCatalog.cpp
     src/Version.cpp
 )
@@ -73,6 +83,9 @@ target_compile_definitions(LanthornCore PRIVATE LANTHORNCORE_VERSION_STRING="${L
 target_link_libraries(LanthornCore
     PUBLIC
         Qt6::Core
+        Qt6::Gui
+        PhosphorPackages::PhosphorPackages
+        PhosphorSurface::PhosphorSurface
     PRIVATE
         Qt6::Network
         Qt6::DBus

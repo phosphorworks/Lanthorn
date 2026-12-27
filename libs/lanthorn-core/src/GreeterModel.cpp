@@ -119,6 +119,16 @@ const GreeterRegistry& GreeterModel::registry() const
     return m_registry;
 }
 
+ShaderPackCatalog& GreeterModel::shaderPackCatalog()
+{
+    return m_shaderPackCatalog;
+}
+
+const ShaderPackCatalog& GreeterModel::shaderPackCatalog() const
+{
+    return m_shaderPackCatalog;
+}
+
 GreetdClient* GreeterModel::greetdClient() const
 {
     return m_greetd;
@@ -249,10 +259,51 @@ bool GreeterModel::accountLooks() const
     return m_accountLooks;
 }
 
+QString GreeterModel::activeShaderPackId() const
+{
+    return m_activeShaderPackId;
+}
+
+QStringList GreeterModel::availableShaderPacks() const
+{
+    return m_shaderPackCatalog.packIds();
+}
+
+QStringList GreeterModel::shaderPackErrors() const
+{
+    return m_shaderPackErrors;
+}
+
 void GreeterModel::initialize()
 {
     m_registry.registerBuiltins();
     const QList<PackageLoadError> pkgErrors = m_registry.loadSystemPackages(m_config.modSearchPaths, m_pathPolicy);
+
+    const QStringList prevShaderPacks = m_shaderPackCatalog.packIds();
+    const QList<ShaderPackLoadError> shaderErrors =
+        m_shaderPackCatalog.loadSystemPacks(m_config.shaderPackPaths, m_pathPolicy);
+    QStringList nextShaderErrors;
+    nextShaderErrors.reserve(shaderErrors.size() + 1);
+    for (const ShaderPackLoadError& err : shaderErrors) {
+        nextShaderErrors.append(QStringLiteral("%1 (%2): %3").arg(err.packId, err.path, err.reason));
+    }
+    QString nextShaderPackId;
+    if (!m_config.shaderPack.isEmpty()) {
+        if (m_shaderPackCatalog.hasPack(m_config.shaderPack)) {
+            nextShaderPackId = m_config.shaderPack;
+        } else {
+            nextShaderErrors.append(
+                QStringLiteral("Configured shaderPack '%1' was not found in vetted shader pack paths")
+                    .arg(m_config.shaderPack));
+        }
+    }
+    const bool shaderStateChanged = (m_activeShaderPackId != nextShaderPackId)
+        || (m_shaderPackErrors != nextShaderErrors) || (prevShaderPacks != m_shaderPackCatalog.packIds());
+    m_activeShaderPackId = nextShaderPackId;
+    m_shaderPackErrors = std::move(nextShaderErrors);
+    if (shaderStateChanged) {
+        Q_EMIT shaderPackChanged();
+    }
 
     const QString resolvedLayout = m_registry.resolveLayoutForSize(m_config.layout, m_outputSize);
     setActiveLayoutId(resolvedLayout);
@@ -583,6 +634,15 @@ void GreeterModel::reportModLoadFailure(const QString& modName, const QString& r
 
     setFailedMod(effectiveName, reason);
     setActiveLayoutId(QStringLiteral("fallback"));
+}
+
+void GreeterModel::recordShaderPackError(const QString& reason)
+{
+    if (reason.isEmpty() || m_shaderPackErrors.contains(reason)) {
+        return;
+    }
+    m_shaderPackErrors.append(reason);
+    Q_EMIT shaderPackChanged();
 }
 
 void GreeterModel::onSessionCreated()

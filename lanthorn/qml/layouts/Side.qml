@@ -34,6 +34,8 @@ Item {
     Surface {
         id: panel
 
+        property bool shaderAnchor: true
+
         x: Metrics.screenInset
         y: Metrics.screenInset
         width: Math.min(380, layout.width * 0.46)
