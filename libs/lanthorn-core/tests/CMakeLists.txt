@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-find_package(Qt6 REQUIRED COMPONENTS Test)
+find_package(Qt6 REQUIRED COMPONENTS Test Network)
 
 # Shared test isolation from phosphor-libs (a private D-Bus session and a
 # per-test XDG sandbox), with stand-ins for a standalone configure of this
@@ -23,7 +23,16 @@ function(lanthorncore_add_test _name)
     target_link_libraries(${_name} PRIVATE Qt6::Test Qt6::Core LanthornCore::LanthornCore)
     add_test(NAME ${_name} COMMAND ${_name})
     phosphor_apply_test_isolation(${_name})
+    phosphor_append_test_environment(${_name} "GREETD_SOCK=")
     set_tests_properties(${_name} PROPERTIES LABELS "lanthorncore")
 endfunction()
 
 lanthorncore_add_test(test_lanthorn_core_version test_version.cpp)
+lanthorncore_add_test(test_path_safety test_path_safety.cpp)
+lanthorncore_add_test(test_greetd_client test_greetd_client.cpp)
+target_link_libraries(test_greetd_client PRIVATE Qt6::Network)
+lanthorncore_add_test(test_session_catalog test_session_catalog.cpp)
+lanthorncore_add_test(test_user_catalog test_user_catalog.cpp)
+lanthorncore_add_test(test_greeter_config_and_registry test_greeter_config_and_registry.cpp)
+lanthorncore_add_test(test_greeter_model test_greeter_model.cpp)
+target_link_libraries(test_greeter_model PRIVATE Qt6::Network)

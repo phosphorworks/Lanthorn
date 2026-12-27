@@ -20,13 +20,32 @@ if(NOT PROJECT_VERSION)
     project(LanthornCore VERSION ${LANTHORNCORE_VERSION} LANGUAGES CXX)
     set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_AUTOMOC ON)
 endif()
 
 include(GenerateExportHeader)
 
-find_package(Qt6 ${LANTHORNCORE_QT_MIN} REQUIRED COMPONENTS Core)
+find_package(Qt6 ${LANTHORNCORE_QT_MIN} REQUIRED COMPONENTS Core Network DBus)
+if(NOT TARGET PhosphorRegistry::PhosphorRegistry)
+    find_package(PhosphorRegistry CONFIG REQUIRED)
+endif()
 
 add_library(LanthornCore SHARED
+    include/LanthornCore/GreetdClient.h
+    include/LanthornCore/GreeterConfig.h
+    include/LanthornCore/GreeterModel.h
+    include/LanthornCore/GreeterRegistry.h
+    include/LanthornCore/PathSafety.h
+    include/LanthornCore/SessionCatalog.h
+    include/LanthornCore/UserCatalog.h
+    include/LanthornCore/Version.h
+    src/GreetdClient.cpp
+    src/GreeterConfig.cpp
+    src/GreeterModel.cpp
+    src/GreeterRegistry.cpp
+    src/PathSafety.cpp
+    src/SessionCatalog.cpp
+    src/UserCatalog.cpp
     src/Version.cpp
 )
 add_library(LanthornCore::LanthornCore ALIAS LanthornCore)
@@ -54,6 +73,10 @@ target_compile_definitions(LanthornCore PRIVATE LANTHORNCORE_VERSION_STRING="${L
 target_link_libraries(LanthornCore
     PUBLIC
         Qt6::Core
+    PRIVATE
+        Qt6::Network
+        Qt6::DBus
+        PhosphorRegistry::PhosphorRegistry
 )
 
 # Install
@@ -70,6 +93,7 @@ endif()
 set_target_properties(LanthornCore PROPERTIES
     VERSION ${LANTHORNCORE_VERSION}
     SOVERSION 0
+    AUTOMOC ON
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
