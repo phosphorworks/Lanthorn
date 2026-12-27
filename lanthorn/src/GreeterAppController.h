@@ -157,6 +157,14 @@ class GreeterAppController final : public QObject
     // Multi-output & bar panel coordination
     Q_PROPERTY(QString activeOutputName READ activeOutputName WRITE setActiveOutputName NOTIFY activeOutputNameChanged)
     Q_PROPERTY(QString openPanel READ openPanel WRITE setOpenPanel NOTIFY openPanelChanged)
+    Q_PROPERTY(QString activeInputField READ activeInputField WRITE setActiveInputField NOTIFY activeInputFieldChanged)
+
+    // System surface shader packs
+    Q_PROPERTY(QString activeShaderPackId READ activeShaderPackId NOTIFY shaderPackChanged)
+    Q_PROPERTY(QStringList availableShaderPacks READ availableShaderPacks NOTIFY shaderPackChanged)
+    Q_PROPERTY(QStringList shaderPackErrors READ shaderPackErrors NOTIFY shaderPackChanged)
+    Q_PROPERTY(QVariantList shaderDecorationChain READ shaderDecorationChain NOTIFY shaderPackChanged)
+    Q_PROPERTY(double shaderOuterPadding READ shaderOuterPadding NOTIFY shaderPackChanged)
 
 public:
     struct InitOptions
@@ -256,6 +264,13 @@ public:
 
     [[nodiscard]] QString activeOutputName() const;
     [[nodiscard]] QString openPanel() const;
+    [[nodiscard]] QString activeInputField() const;
+
+    [[nodiscard]] QString activeShaderPackId() const;
+    [[nodiscard]] QStringList availableShaderPacks() const;
+    [[nodiscard]] QStringList shaderPackErrors() const;
+    [[nodiscard]] QVariantList shaderDecorationChain() const;
+    [[nodiscard]] double shaderOuterPadding() const;
 
     // Property setters.
     void setTypedName(const QString& name);
@@ -272,12 +287,16 @@ public:
     void setCaptureMode(bool captureMode);
     void setActiveOutputName(const QString& outputName);
     void setOpenPanel(const QString& panelId);
+    void setActiveInputField(const QString& fieldName);
 
     // QML-invokable actions.
     Q_INVOKABLE void selectUserByIndex(int index);
     Q_INVOKABLE void selectUser(const QString& username);
     Q_INVOKABLE void askManualName();
     Q_INVOKABLE void submitUsername(const QString& username);
+    Q_INVOKABLE void appendKeyText(const QString& text);
+    Q_INVOKABLE void backspaceInput();
+    Q_INVOKABLE void clearInput();
     Q_INVOKABLE void submit();
     Q_INVOKABLE void cancelAuth();
     Q_INVOKABLE void selectSessionByIndex(int index);
@@ -287,6 +306,7 @@ public:
     Q_INVOKABLE void closePanel();
     Q_INVOKABLE void requestPowerAction(const QString& actionId);
     Q_INVOKABLE void reportModLoadFailure(const QString& modName, const QString& reason);
+    Q_INVOKABLE void recordShaderPackError(const QString& reason);
 
     // Registry & wash helpers for QML.
     [[nodiscard]] Q_INVOKABLE QString resolvedLayoutId(int width, int height) const;
@@ -334,6 +354,8 @@ Q_SIGNALS:
     void statusChanged();
     void activeOutputNameChanged();
     void openPanelChanged();
+    void activeInputFieldChanged();
+    void shaderPackChanged();
     void refused();
     void handoffReady();
     void handoffCompleted();
@@ -350,6 +372,7 @@ private:
     void syncKeyboardsFromBridge();
     void forwardReducedMotionIfChanged();
     void scheduleHandoffCompletion();
+    [[nodiscard]] bool shouldEditUsername() const;
 
     LanthornCore::GreeterModel m_model;
     LanthornCore::PathSecurityPolicy m_pathPolicy;
@@ -393,6 +416,8 @@ private:
 
     QString m_activeOutputName;
     QString m_openPanel;
+    QString m_activeInputField;
+    bool m_lastHighContrast = false;
 };
 
 } // namespace LanthornApp

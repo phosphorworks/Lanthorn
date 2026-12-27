@@ -67,8 +67,10 @@ Item {
     implicitHeight: column.implicitHeight
 
     Component.onCompleted: {
-        if (greeter)
+        if (greeter) {
             field.text = greeter.draft;
+            nameField.text = greeter.typedName;
+        }
     }
 
     Connections {
@@ -86,6 +88,16 @@ Item {
         function onDraftChanged(): void {
             if (root.greeter && field.text !== root.greeter.draft)
                 field.text = root.greeter.draft;
+        }
+
+        function onTypedNameChanged(): void {
+            if (root.greeter && nameField.text !== root.greeter.typedName)
+                nameField.text = root.greeter.typedName;
+        }
+
+        function onActiveInputFieldChanged(): void {
+            if (root.greeter && !root.greeter.captureMode && root.greeter.activeInputField === "draft" && !root._all && !root._locked)
+                field.forceActiveFocus();
         }
 
         function onPageChanged(): void {
@@ -373,10 +385,11 @@ Item {
                 objectName: "manualUsernameField"
                 width: parent.width - (nameBack.visible ? nameBack.width + parent.spacing : 0)
                 placeholderText: qsTr("User name")
-                text: root.greeter ? root.greeter.typedName : ""
                 enabled: !root._busy
                 Accessible.role: Accessible.EditableText
                 Accessible.name: qsTr("User name")
+                onActiveFocusChanged: if (activeFocus && root.greeter)
+                    root.greeter.activeInputField = "username"
                 onTextEdited: if (root.greeter)
                     root.greeter.typedName = text
                 onAccepted: {
@@ -427,6 +440,8 @@ Item {
                 rightPadding: Metrics.space12 + Metrics.iconSize + Metrics.space8
                 Accessible.role: Accessible.EditableText
                 Accessible.name: placeholderText
+                onActiveFocusChanged: if (activeFocus && root.greeter)
+                    root.greeter.activeInputField = "draft"
                 onTextEdited: if (root.greeter)
                     root.greeter.draft = text
                 onAccepted: if (root.greeter)

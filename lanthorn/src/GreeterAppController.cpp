@@ -5,6 +5,7 @@
 
 #include <LanthornCore/GreetdClient.h>
 
+#include <PhosphorSurface/SurfaceThemeResolve.h>
 #include <PhosphorTheme/AppearanceStore.h>
 #include <PhosphorTheme/ShellPalette.h>
 #include <PhosphorTheme/WallpaperScheme.h>
@@ -136,13 +137,23 @@ GreeterAppController::GreeterAppController(QObject* parent)
     connect(&m_model, &LanthornCore::GreeterModel::accessibilityChanged, this, [this]() {
         forwardReducedMotionIfChanged();
         Q_EMIT accessibilityChanged();
+        const bool nowHighContrast = highContrast();
+        if (nowHighContrast != m_lastHighContrast) {
+            m_lastHighContrast = nowHighContrast;
+            Q_EMIT shaderPackChanged();
+        }
     });
     connect(&m_model, &LanthornCore::GreeterModel::stageChanged, this, &GreeterAppController::stageChanged);
     connect(&m_model, &LanthornCore::GreeterModel::activeLayoutChanged, this, [this]() {
         Q_EMIT activeLayoutChanged();
         Q_EMIT failedModChanged();
+        Q_EMIT shaderPackChanged();
     });
-    connect(&m_model, &LanthornCore::GreeterModel::failedModChanged, this, &GreeterAppController::failedModChanged);
+    connect(&m_model, &LanthornCore::GreeterModel::failedModChanged, this, [this]() {
+        Q_EMIT failedModChanged();
+        Q_EMIT shaderPackChanged();
+    });
+    connect(&m_model, &LanthornCore::GreeterModel::shaderPackChanged, this, &GreeterAppController::shaderPackChanged);
     connect(&m_model, &LanthornCore::GreeterModel::activeLookPathChanged, this, [this]() {
         if (!m_shotMode) {
             loadLookFromPath(m_model.activeLookPath());
@@ -201,6 +212,9 @@ void GreeterAppController::initialize(const InitOptions& options)
     LanthornCore::GreeterConfig cfg;
     if (loadedConfig) {
         cfg = std::move(*loadedConfig);
+        for (const QString& warn : cfg.warnings) {
+            qCWarning(lcGreeterApp) << "Greeter config warning:" << warn;
+        }
     } else {
         qCWarning(lcGreeterApp) << "Using default greeter config:" << loadedConfig.error();
     }
@@ -214,6 +228,13 @@ void GreeterAppController::initialize(const InitOptions& options)
         m_model.setSocketPath(options.socketPath);
     }
     m_model.initialize();
+    m_lastHighContrast = highContrast();
+    for (const LanthornCore::PackageLoadError& err : m_model.registry().packageLoadErrors()) {
+        qCWarning(lcGreeterApp) << "Package load error:" << err.packageId << err.path << err.reason;
+    }
+    for (const QString& err : m_model.shaderPackErrors()) {
+        qCWarning(lcGreeterApp) << "Shader pack load error:" << err;
+    }
 
     if (options.connectSystemServices) {
         m_sessionHost = std::make_unique<PhosphorServiceSession::SessionHost>(nullptr);
@@ -291,6 +312,8 @@ void GreeterAppController::applyShotState(const ShotState& state)
     m_networkOnline = state.networkOnline;
     m_activeOutputName = state.activeOutputName;
     m_openPanel.clear();
+    m_activeInputField.clear();
+    m_lastHighContrast = state.highContrast;
 
     m_loadedLookPath.clear();
     m_hasLoadedLook = false;
@@ -328,6 +351,8 @@ void GreeterAppController::applyShotState(const ShotState& state)
     Q_EMIT statusChanged();
     Q_EMIT activeOutputNameChanged();
     Q_EMIT openPanelChanged();
+    Q_EMIT activeInputFieldChanged();
+    Q_EMIT shaderPackChanged();
 }
 
 void GreeterAppController::setOutputSize(QSize outputSize)
@@ -647,6 +672,65 @@ QString GreeterAppController::openPanel() const
     return m_openPanel;
 }
 
+QString GreeterAppController::activeInputField() const
+{
+    return m_activeInputField;
+}
+
+QString GreeterAppController::activeShaderPackId() const
+{
+    return m_shotMode ? QString() : m_model.activeShaderPackId();
+}
+
+QStringList GreeterAppController::availableShaderPacks() const
+{
+    return m_shotMode ? QStringList{} : m_model.availableShaderPacks();
+}
+
+QStringList GreeterAppController::shaderPackErrors() const
+{
+    return m_shotMode ? QStringList{} : m_model.shaderPackErrors();
+}
+
+QVariantList GreeterAppController::shaderDecorationChain() const
+{
+    if (m_shotMode || failed() || highContrast()) {
+        return {};
+    }
+    const QString packId = m_model.activeShaderPackId();
+    if (packId.isEmpty()) {
+        return {};
+    }
+
+    auto roleColor = [this](QLatin1String key, const QColor& fallback) {
+        const QColor c(m_paletteRoles.value(key).toString());
+        return c.isValid() ? c : fallback;
+    };
+    const PhosphorSurfaceShaders::SurfaceThemeColors theme{
+        roleColor(QLatin1String("primary"), QColor(0x3b, 0x82, 0xf6)),
+        roleColor(QLatin1String("outline"), QColor(0x33, 0x41, 0x55)),
+        roleColor(QLatin1String("surface"), QColor(0x0b, 0x10, 0x20)),
+        roleColor(QLatin1String("on_surface"), QColor(0xe6, 0xed, 0xff)),
+    };
+    const QVariantMap stageMap = m_model.shaderPackCatalog().composeStageMap(packId, theme);
+    if (stageMap.isEmpty()) {
+        return {};
+    }
+    return QVariantList{stageMap};
+}
+
+double GreeterAppController::shaderOuterPadding() const
+{
+    if (m_shotMode || failed() || highContrast()) {
+        return 0.0;
+    }
+    const QString packId = m_model.activeShaderPackId();
+    if (packId.isEmpty()) {
+        return 0.0;
+    }
+    return m_model.shaderPackCatalog().outerPadding(packId);
+}
+
 void GreeterAppController::setTypedName(const QString& name)
 {
     if (m_typedName == name) {
@@ -723,7 +807,9 @@ void GreeterAppController::setHighContrast(bool enabled)
             return;
         }
         m_shotState.highContrast = enabled;
+        m_lastHighContrast = enabled;
         Q_EMIT accessibilityChanged();
+        Q_EMIT shaderPackChanged();
         return;
     }
     m_model.setHighContrast(enabled);
@@ -816,6 +902,17 @@ void GreeterAppController::setOpenPanel(const QString& panelId)
     Q_EMIT openPanelChanged();
 }
 
+void GreeterAppController::setActiveInputField(const QString& fieldName)
+{
+    const QString normalized =
+        (fieldName == QLatin1String("username") || fieldName == QLatin1String("draft")) ? fieldName : QString();
+    if (m_activeInputField == normalized) {
+        return;
+    }
+    m_activeInputField = normalized;
+    Q_EMIT activeInputFieldChanged();
+}
+
 void GreeterAppController::selectUserByIndex(int index)
 {
     if (phase() == QLatin1String("checking") || phase() == QLatin1String("open")) {
@@ -831,6 +928,7 @@ void GreeterAppController::selectUserByIndex(int index)
         m_shotState.entryMode = QStringLiteral("list");
         m_shotState.currentUserIndex = index;
         setPage(QStringLiteral("main"));
+        setActiveInputField(QStringLiteral("draft"));
         wipeDraft();
         if (entryChanged) {
             Q_EMIT entryModeChanged();
@@ -850,6 +948,7 @@ void GreeterAppController::selectUser(const QString& username)
         return;
     }
     setPage(QStringLiteral("main"));
+    setActiveInputField(QStringLiteral("draft"));
     wipeDraft();
     wipePendingManualResponse();
     if (m_shotMode) {
@@ -880,6 +979,7 @@ void GreeterAppController::askManualName()
         return;
     }
     setPage(QStringLiteral("main"));
+    setActiveInputField(QStringLiteral("username"));
     setTypedName(QString());
     wipeDraft();
     wipePendingManualResponse();
@@ -901,6 +1001,7 @@ void GreeterAppController::submitUsername(const QString& username)
         return;
     }
     setTypedName(trimmed);
+    setActiveInputField(QStringLiteral("draft"));
     wipePendingManualResponse();
     if (m_shotMode) {
         return;
@@ -908,8 +1009,120 @@ void GreeterAppController::submitUsername(const QString& username)
     m_model.submitUsername(trimmed);
 }
 
+bool GreeterAppController::shouldEditUsername() const
+{
+    if (entryMode() != QLatin1String("name")) {
+        return false;
+    }
+    if (m_activeInputField == QLatin1String("draft")) {
+        return false;
+    }
+    if (m_activeInputField == QLatin1String("username")) {
+        return true;
+    }
+    if (m_shotMode) {
+        return true;
+    }
+    return m_model.currentUsername().isEmpty() || m_model.currentUsername() != m_typedName.trimmed();
+}
+
+void GreeterAppController::appendKeyText(const QString& text)
+{
+    if (text.isEmpty() || m_page == QLatin1String("all")) {
+        return;
+    }
+    const QString currentPhase = phase();
+    if (currentPhase == QLatin1String("checking") || currentPhase == QLatin1String("open")
+        || currentPhase == QLatin1String("locked")) {
+        return;
+    }
+    if (m_activeInputField == QLatin1String("username") && entryMode() != QLatin1String("name")) {
+        const QString initialName = currentUsername();
+        askManualName();
+        setTypedName(initialName + text);
+        return;
+    }
+    if (shouldEditUsername()) {
+        setTypedName(m_typedName + text);
+        return;
+    }
+    QString next;
+    next.reserve(m_draft.size() + text.size());
+    next.append(m_draft);
+    next.append(text);
+    setDraft(next);
+    LanthornCore::wipeString(next);
+}
+
+void GreeterAppController::backspaceInput()
+{
+    if (m_page == QLatin1String("all")) {
+        return;
+    }
+    const QString currentPhase = phase();
+    if (currentPhase == QLatin1String("checking") || currentPhase == QLatin1String("open")
+        || currentPhase == QLatin1String("locked")) {
+        return;
+    }
+    auto chopLastChar = [](const QString& value) -> QString {
+        if (value.isEmpty()) {
+            return {};
+        }
+        qsizetype removeCount = 1;
+        if (value.size() >= 2 && value.at(value.size() - 1).isLowSurrogate()
+            && value.at(value.size() - 2).isHighSurrogate()) {
+            removeCount = 2;
+        }
+        const qsizetype keep = value.size() - removeCount;
+        return keep > 0 ? QString(value.constData(), keep) : QString();
+    };
+    if (m_activeInputField == QLatin1String("username") && entryMode() != QLatin1String("name")) {
+        const QString initialName = currentUsername();
+        askManualName();
+        if (!initialName.isEmpty()) {
+            setTypedName(chopLastChar(initialName));
+        }
+        return;
+    }
+    if (shouldEditUsername()) {
+        if (!m_typedName.isEmpty()) {
+            setTypedName(chopLastChar(m_typedName));
+        }
+        return;
+    }
+    if (!m_draft.isEmpty()) {
+        QString shortened = chopLastChar(m_draft);
+        setDraft(shortened);
+        LanthornCore::wipeString(shortened);
+    }
+}
+
+void GreeterAppController::clearInput()
+{
+    if (m_page == QLatin1String("all")) {
+        return;
+    }
+    const QString currentPhase = phase();
+    if (currentPhase == QLatin1String("checking") || currentPhase == QLatin1String("open")
+        || currentPhase == QLatin1String("locked")) {
+        return;
+    }
+    if (m_activeInputField == QLatin1String("username") && entryMode() != QLatin1String("name")) {
+        askManualName();
+        return;
+    }
+    if (shouldEditUsername()) {
+        setTypedName(QString());
+        return;
+    }
+    wipeDraft();
+}
+
 void GreeterAppController::submit()
 {
+    if (m_page == QLatin1String("all")) {
+        return;
+    }
     const QString currentPhase = phase();
     if (currentPhase == QLatin1String("checking") || currentPhase == QLatin1String("open")
         || currentPhase == QLatin1String("locked")) {
@@ -929,6 +1142,7 @@ void GreeterAppController::submit()
                 m_pendingManualResponse = QString(m_draft.constData(), m_draft.size());
                 wipeDraft();
             }
+            setActiveInputField(QStringLiteral("draft"));
             m_model.submitUsername(name);
             if (m_model.phase() != QLatin1String("checking")) {
                 wipePendingManualResponse();
@@ -1044,9 +1258,19 @@ void GreeterAppController::reportModLoadFailure(const QString& modName, const QS
         m_shotState.layoutId = QStringLiteral("fallback");
         Q_EMIT activeLayoutChanged();
         Q_EMIT failedModChanged();
+        Q_EMIT shaderPackChanged();
         return;
     }
     m_model.reportModLoadFailure(modName, reason);
+}
+
+void GreeterAppController::recordShaderPackError(const QString& reason)
+{
+    if (m_shotMode || reason.isEmpty()) {
+        return;
+    }
+    qCWarning(lcGreeterApp) << "Shader pack diagnostic:" << reason;
+    m_model.recordShaderPackError(reason);
 }
 
 QString GreeterAppController::resolvedLayoutId(int width, int height) const
@@ -1324,6 +1548,7 @@ void GreeterAppController::loadLookFromPath(const QString& lookPath)
         m_backdropLuminanceLow = nextLumLow;
         m_backdropLuminanceHigh = nextLumHigh;
         Q_EMIT lookChanged();
+        Q_EMIT shaderPackChanged();
     }
 }
 
@@ -1341,6 +1566,7 @@ void GreeterAppController::clearLook()
     m_backdropLuminanceLow = -1.0;
     m_backdropLuminanceHigh = -1.0;
     Q_EMIT lookChanged();
+    Q_EMIT shaderPackChanged();
 }
 
 void GreeterAppController::wipeDraft()

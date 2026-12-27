@@ -3,6 +3,8 @@
 
 #include <LanthornCore/GreeterRegistry.h>
 
+#include <PhosphorPackages/AppProfile.h>
+#include <PhosphorPackages/Manifest.h>
 #include <PhosphorRegistry/IFactoryBase.h>
 #include <PhosphorRegistry/Registry.h>
 
@@ -14,7 +16,12 @@
 #include <QJsonObject>
 #include <QUrl>
 
+#include <cerrno>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace LanthornCore {
 
@@ -78,7 +85,8 @@ private:
 
 namespace {
 
-constexpr qint64 kMaxManifestBytes = 1024 * 1024;
+constexpr qint64 kMaxManifestBytes = 64 * 1024;
+constexpr int kMaxPackageDepth = 16;
 
 bool isSafeId(const QString& id)
 {
@@ -86,6 +94,284 @@ bool isSafeId(const QString& id)
         return false;
     }
     return !id.contains(QLatin1Char('/')) && !id.contains(QLatin1Char('\\')) && !id.contains(QChar(0));
+}
+
+struct PackageTreeCounters
+{
+    int entries = 0;
+    int files = 0;
+    qint64 totalBytes = 0;
+};
+
+struct PackageTreeError
+{
+    QString path;
+    QString reason;
+};
+
+std::optional<PackageTreeError> checkPolicyOnStat(const struct stat& st, const QString& fullPath,
+                                                  const PathSecurityPolicy& policy)
+{
+    if (policy.requireOwner && st.st_uid != policy.expectedOwnerUid) {
+        return PackageTreeError{
+            fullPath,
+            QStringLiteral("Path owner uid %1 does not match expected uid %2: %3")
+                .arg(st.st_uid)
+                .arg(policy.expectedOwnerUid)
+                .arg(fullPath),
+        };
+    }
+    if (policy.rejectGroupOrWorldWritable && (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        return PackageTreeError{
+            fullPath,
+            QStringLiteral("Path is group- or world-writable: %1").arg(fullPath),
+        };
+    }
+    return std::nullopt;
+}
+
+std::optional<PackageTreeError> vetPackageTreeRecursive(int dirFd, const QString& fullDirPath, const QString& relPrefix,
+                                                        int depth, const PhosphorPackages::AppProfile& profile,
+                                                        const PathSecurityPolicy& policy, PackageTreeCounters& counters)
+{
+    if (depth > kMaxPackageDepth) {
+        return PackageTreeError{
+            fullDirPath,
+            QStringLiteral("Package directory nesting exceeds %1 levels").arg(kMaxPackageDepth),
+        };
+    }
+
+    const int dupFd = ::fcntl(dirFd, F_DUPFD_CLOEXEC, 0);
+    if (dupFd < 0) {
+        return PackageTreeError{
+            fullDirPath,
+            QStringLiteral("Cannot duplicate directory descriptor for %1: %2")
+                .arg(fullDirPath, QString::fromLocal8Bit(std::strerror(errno))),
+        };
+    }
+
+    DIR* dirStream = ::fdopendir(dupFd);
+    if (!dirStream) {
+        const int err = errno;
+        ::close(dupFd);
+        return PackageTreeError{
+            fullDirPath,
+            QStringLiteral("Cannot enumerate package directory %1: %2")
+                .arg(fullDirPath, QString::fromLocal8Bit(std::strerror(err))),
+        };
+    }
+
+    struct DirCloser
+    {
+        DIR* stream = nullptr;
+        ~DirCloser()
+        {
+            if (stream) {
+                ::closedir(stream);
+            }
+        }
+    } closer{dirStream};
+
+    while (true) {
+        errno = 0;
+        const struct dirent* ent = ::readdir(dirStream);
+        if (!ent) {
+            if (errno != 0) {
+                return PackageTreeError{
+                    fullDirPath,
+                    QStringLiteral("Error reading package directory %1: %2")
+                        .arg(fullDirPath, QString::fromLocal8Bit(std::strerror(errno))),
+                };
+            }
+            break;
+        }
+
+        if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) {
+            continue;
+        }
+
+        const QString name = QString::fromUtf8(ent->d_name);
+        const QString relPath = relPrefix.isEmpty() ? name : (relPrefix + QLatin1Char('/') + name);
+        const QString fullPath = fullDirPath + QLatin1Char('/') + name;
+
+        if (++counters.entries > profile.limits.maxEntries) {
+            return PackageTreeError{
+                fullPath, QStringLiteral("Package exceeds maximum entry count of %1").arg(profile.limits.maxEntries)};
+        }
+
+        struct stat lst{};
+        if (::fstatat(dirFd, ent->d_name, &lst, AT_SYMLINK_NOFOLLOW) != 0) {
+            return PackageTreeError{
+                fullPath,
+                QStringLiteral("Cannot stat package entry %1: %2")
+                    .arg(fullPath, QString::fromLocal8Bit(std::strerror(errno))),
+            };
+        }
+
+        if (S_ISLNK(lst.st_mode)) {
+            return PackageTreeError{fullPath, QStringLiteral("Symlink is not allowed in package: %1").arg(relPath)};
+        }
+
+        if (S_ISDIR(lst.st_mode)) {
+            int subFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK;
+            if (policy.rejectSymlinks) {
+                subFlags |= O_NOFOLLOW;
+            }
+            const int subFd = ::openat(dirFd, ent->d_name, subFlags);
+            if (subFd < 0) {
+                return PackageTreeError{
+                    fullPath,
+                    QStringLiteral("Cannot open package subdirectory %1: %2")
+                        .arg(fullPath, QString::fromLocal8Bit(std::strerror(errno))),
+                };
+            }
+            struct stat subSt{};
+            if (::fstat(subFd, &subSt) != 0) {
+                const int err = errno;
+                ::close(subFd);
+                return PackageTreeError{
+                    fullPath,
+                    QStringLiteral("Cannot stat package subdirectory %1: %2")
+                        .arg(fullPath, QString::fromLocal8Bit(std::strerror(err))),
+                };
+            }
+            if (const auto policyErr = checkPolicyOnStat(subSt, fullPath, policy)) {
+                ::close(subFd);
+                return policyErr;
+            }
+            const auto childErr =
+                vetPackageTreeRecursive(subFd, fullPath, relPath, depth + 1, profile, policy, counters);
+            ::close(subFd);
+            if (childErr) {
+                return childErr;
+            }
+            continue;
+        }
+
+        if (!S_ISREG(lst.st_mode)) {
+            return PackageTreeError{fullPath,
+                                    QStringLiteral("Special file is not allowed in package: %1").arg(relPath)};
+        }
+
+        if (++counters.files > profile.limits.maxFiles) {
+            return PackageTreeError{
+                fullPath, QStringLiteral("Package exceeds maximum file count of %1").arg(profile.limits.maxFiles)};
+        }
+
+        int fileFlags = O_RDONLY | O_CLOEXEC | O_NONBLOCK;
+        if (policy.rejectSymlinks) {
+            fileFlags |= O_NOFOLLOW;
+        }
+        const int fileFd = ::openat(dirFd, ent->d_name, fileFlags);
+        if (fileFd < 0) {
+            return PackageTreeError{
+                fullPath,
+                QStringLiteral("Cannot open package file %1: %2")
+                    .arg(fullPath, QString::fromLocal8Bit(std::strerror(errno))),
+            };
+        }
+
+        struct stat fileSt{};
+        if (::fstat(fileFd, &fileSt) != 0) {
+            const int err = errno;
+            ::close(fileFd);
+            return PackageTreeError{
+                fullPath,
+                QStringLiteral("Cannot stat package file %1: %2")
+                    .arg(fullPath, QString::fromLocal8Bit(std::strerror(err))),
+            };
+        }
+
+        if (!S_ISREG(fileSt.st_mode)) {
+            ::close(fileFd);
+            return PackageTreeError{fullPath, QStringLiteral("Package entry is not a regular file: %1").arg(relPath)};
+        }
+        if (const auto policyErr = checkPolicyOnStat(fileSt, fullPath, policy)) {
+            ::close(fileFd);
+            return policyErr;
+        }
+
+        const qint64 declaredSize = static_cast<qint64>(fileSt.st_size);
+        if (declaredSize < 0 || declaredSize > profile.limits.maxFileBytes) {
+            ::close(fileFd);
+            return PackageTreeError{
+                fullPath,
+                QStringLiteral("Package file %1 exceeds %2 byte limit").arg(relPath).arg(profile.limits.maxFileBytes)};
+        }
+        if (counters.totalBytes + declaredSize > profile.limits.maxTotalBytes) {
+            ::close(fileFd);
+            return PackageTreeError{
+                fullPath, QStringLiteral("Package exceeds %1 byte total size limit").arg(profile.limits.maxTotalBytes)};
+        }
+
+        QByteArray content;
+        content.reserve(static_cast<qsizetype>(declaredSize));
+        char buf[8192];
+        while (true) {
+            const ssize_t n = ::read(fileFd, buf, sizeof(buf));
+            if (n < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                const int err = errno;
+                ::close(fileFd);
+                return PackageTreeError{
+                    fullPath,
+                    QStringLiteral("Cannot read package file %1: %2")
+                        .arg(fullPath, QString::fromLocal8Bit(std::strerror(err))),
+                };
+            }
+            if (n == 0) {
+                break;
+            }
+            if (content.size() + n > profile.limits.maxFileBytes) {
+                ::close(fileFd);
+                return PackageTreeError{fullPath,
+                                        QStringLiteral("Package file %1 exceeds %2 byte limit")
+                                            .arg(relPath)
+                                            .arg(profile.limits.maxFileBytes)};
+            }
+            content.append(buf, static_cast<qsizetype>(n));
+        }
+        ::close(fileFd);
+
+        counters.totalBytes += content.size();
+        if (counters.totalBytes > profile.limits.maxTotalBytes) {
+            return PackageTreeError{
+                fullPath, QStringLiteral("Package exceeds %1 byte total size limit").arg(profile.limits.maxTotalBytes)};
+        }
+
+        const bool executable = (fileSt.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
+        const QString checkReason = profile.checkFile(relPath, content, executable);
+        if (!checkReason.isEmpty()) {
+            return PackageTreeError{fullPath, checkReason};
+        }
+    }
+
+    return std::nullopt;
+}
+
+std::optional<PackageTreeError> vetPackageDirectoryFiles(const QString& packageDir,
+                                                         const PhosphorPackages::AppProfile& profile,
+                                                         const PathSecurityPolicy& policy)
+{
+    int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK;
+    if (policy.rejectSymlinks) {
+        flags |= O_NOFOLLOW;
+    }
+    const int rootFd = ::open(packageDir.toUtf8().constData(), flags);
+    if (rootFd < 0) {
+        return PackageTreeError{
+            packageDir,
+            QStringLiteral("Cannot open package directory %1: %2")
+                .arg(packageDir, QString::fromLocal8Bit(std::strerror(errno))),
+        };
+    }
+
+    PackageTreeCounters counters;
+    const auto err = vetPackageTreeRecursive(rootFd, packageDir, QString(), 0, profile, policy, counters);
+    ::close(rootFd);
+    return err;
 }
 
 QSize parseMinimumSize(const QJsonObject& obj)
@@ -121,6 +407,23 @@ QStringList parsePlaces(const QJsonObject& obj)
 }
 
 } // namespace
+
+PhosphorPackages::AppProfile lanthornPackageProfile()
+{
+    PhosphorPackages::AppProfile profile;
+    profile.appName = QStringLiteral("lanthorn");
+    profile.apiVersion = 1;
+    profile.permissionNames = {
+        QStringLiteral("greeter.layout"),
+        QStringLiteral("greeter.widget"),
+        QStringLiteral("greeter.shader"),
+    };
+    profile.codeSuffixes = {
+        QStringLiteral(".qml"),  QStringLiteral(".js"),   QStringLiteral(".glsl"),
+        QStringLiteral(".frag"), QStringLiteral(".vert"),
+    };
+    return profile;
+}
 
 struct GreeterRegistry::Impl
 {
@@ -398,6 +701,8 @@ QList<PackageLoadError> GreeterRegistry::loadSystemPackages(const QStringList& s
         markLayoutFailed(layoutId, reason);
     };
 
+    const PhosphorPackages::AppProfile profile = lanthornPackageProfile();
+
     for (const QString& searchPath : searchPaths) {
         if (searchPath.isEmpty()) {
             continue;
@@ -455,33 +760,46 @@ QList<PackageLoadError> GreeterRegistry::loadSystemPackages(const QStringList& s
 
             const QByteArray manifestRaw = manifestFile.read(kMaxManifestBytes + 1);
             if (manifestRaw.size() > kMaxManifestBytes) {
-                recordError(childName, *vettedManifest, QStringLiteral("package.json exceeds 1 MiB limit"));
+                recordError(childName, *vettedManifest, QStringLiteral("package.json exceeds 64 KiB limit"));
+                continue;
+            }
+
+            PhosphorPackages::Manifest parsedManifest;
+            const QString manifestErr = PhosphorPackages::Manifest::parse(manifestRaw, profile, parsedManifest);
+            if (!manifestErr.isEmpty()) {
+                recordError(childName, *vettedManifest, manifestErr);
+                continue;
+            }
+            if (parsedManifest.kind != PhosphorPackages::Manifest::Kind::Package) {
+                recordError(parsedManifest.id, *vettedManifest,
+                            QStringLiteral("Library packages cannot load directly as greeter mods"));
+                continue;
+            }
+
+            if (const auto treeErr = vetPackageDirectoryFiles(*vettedPkgDir, profile, policy)) {
+                recordError(parsedManifest.id, treeErr->path, treeErr->reason);
                 continue;
             }
 
             QJsonParseError parseError{};
             const QJsonDocument doc = QJsonDocument::fromJson(manifestRaw, &parseError);
-            if (parseError.error != QJsonParseError::NoError) {
-                recordError(childName, *vettedManifest,
-                            QStringLiteral("Malformed package.json: %1").arg(parseError.errorString()));
-                continue;
-            }
-            if (!doc.isObject()) {
-                recordError(childName, *vettedManifest, QStringLiteral("package.json root must be a JSON object"));
+            if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+                recordError(parsedManifest.id, *vettedManifest,
+                            QStringLiteral("package.json root must be a JSON object"));
                 continue;
             }
 
             const QJsonObject root = doc.object();
-            const QString pkgId = root.value(QLatin1String("id")).toString();
-            if (!isSafeId(pkgId)) {
-                recordError(childName, *vettedManifest, QStringLiteral("Package manifest has missing or invalid id"));
-                continue;
-            }
+            const QString pkgId = parsedManifest.id;
 
             if (root.contains(QLatin1String("layouts"))) {
                 const QJsonValue layoutsVal = root.value(QLatin1String("layouts"));
                 if (!layoutsVal.isArray()) {
                     recordError(pkgId, *vettedManifest, QStringLiteral("Package 'layouts' field must be a JSON array"));
+                } else if (!layoutsVal.toArray().isEmpty()
+                           && !parsedManifest.permissions.contains(QStringLiteral("greeter.layout"))) {
+                    recordError(pkgId, *vettedManifest,
+                                QStringLiteral("Package registers layouts without 'greeter.layout' permission"));
                 } else {
                     for (const QJsonValue& item : layoutsVal.toArray()) {
                         if (!item.isObject()) {
@@ -503,6 +821,13 @@ QList<PackageLoadError> GreeterRegistry::loadSystemPackages(const QStringList& s
                         }
                         if (sourceRel.isEmpty()) {
                             const QString reason = QStringLiteral("Layout '%1' has empty source").arg(layoutId);
+                            recordError(pkgId, *vettedManifest, reason);
+                            markModLayoutFailedIfNotBuiltin(layoutId, reason);
+                            continue;
+                        }
+                        if (!sourceRel.endsWith(QLatin1String(".qml"))) {
+                            const QString reason =
+                                QStringLiteral("Layout '%1' source must be a .qml file").arg(layoutId);
                             recordError(pkgId, *vettedManifest, reason);
                             markModLayoutFailedIfNotBuiltin(layoutId, reason);
                             continue;
@@ -544,6 +869,10 @@ QList<PackageLoadError> GreeterRegistry::loadSystemPackages(const QStringList& s
                 const QJsonValue widgetsVal = root.value(QLatin1String("widgets"));
                 if (!widgetsVal.isArray()) {
                     recordError(pkgId, *vettedManifest, QStringLiteral("Package 'widgets' field must be a JSON array"));
+                } else if (!widgetsVal.toArray().isEmpty()
+                           && !parsedManifest.permissions.contains(QStringLiteral("greeter.widget"))) {
+                    recordError(pkgId, *vettedManifest,
+                                QStringLiteral("Package registers widgets without 'greeter.widget' permission"));
                 } else {
                     for (const QJsonValue& item : widgetsVal.toArray()) {
                         if (!item.isObject()) {
@@ -561,6 +890,11 @@ QList<PackageLoadError> GreeterRegistry::loadSystemPackages(const QStringList& s
                         if (sourceRel.isEmpty()) {
                             recordError(pkgId, *vettedManifest,
                                         QStringLiteral("Widget '%1' has empty source").arg(widgetId));
+                            continue;
+                        }
+                        if (!sourceRel.endsWith(QLatin1String(".qml"))) {
+                            recordError(pkgId, *vettedManifest,
+                                        QStringLiteral("Widget '%1' source must be a .qml file").arg(widgetId));
                             continue;
                         }
 

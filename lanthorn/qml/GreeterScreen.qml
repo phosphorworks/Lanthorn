@@ -5,6 +5,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Phosphor.Design
+import org.phosphor.surface
 import org.phosphor_works.lanthorn
 
 // One output of Lanthorn: wallpaper, contrast-preserving wash, layout loader
@@ -72,6 +73,8 @@ Item {
 
     readonly property url _currentWallpaper: greeter && !failed ? greeter.wallpaperSource : ""
     readonly property string _openPanel: greeter ? greeter.openPanel : ""
+    readonly property bool _showKeyboard: isActiveOutput && _login && greeter !== null && greeter.screenKeyboard
+    readonly property bool _shaderChainActive: isActiveOutput && !failed && greeter !== null && !greeter.highContrast && greeter.shaderDecorationChain.length > 0
     readonly property Item _activePanelSource: _panelParts[_openPanel] ? _panelParts[_openPanel].chip : null
     readonly property Component _activePanelContent: _panelParts[_openPanel] ? _panelParts[_openPanel].content : null
 
@@ -328,7 +331,7 @@ Item {
 
             objectName: "layoutLoader"
             width: parent.width
-            height: parent.height
+            height: Math.max(0, parent.height - (screenKeyboard.visible ? screenKeyboard.height + Metrics.screenInset : 0))
             active: screen.isActiveOutput
             opacity: screen._login ? 1 : 0
             y: screen.stage === "boot" && !Motion.reduced ? Metrics.space32 : 0
@@ -405,6 +408,33 @@ Item {
 
                 FlowSpring {
                     epsilon: 0.001
+                }
+            }
+        }
+
+        // Optional vetted surface shader decoration over the active layout's
+        // shaderAnchor surface. Strictly disabled on Fallback, failed mods,
+        // high-contrast mode, and secondary outputs.
+        Loader {
+            id: shaderDecorationLoader
+
+            objectName: "shaderDecorationLoader"
+            anchors.fill: layoutLoader
+            scale: layoutLoader.scale
+            active: screen._shaderChainActive && layoutLoader.item !== null && (screen._login || layoutLoader.opacity > 0)
+            sourceComponent: Component {
+                SurfaceDecoration {
+                    contentItem: layoutLoader.item as Item
+                    decorationChain: screen.greeter ? screen.greeter.shaderDecorationChain : []
+                    decorationOuterPadding: screen.greeter ? screen.greeter.shaderOuterPadding : 0
+                    surfaceOpacity: layoutLoader.opacity
+                    layeredStages: true
+                    animationsPaused: Motion.reduced || (screen.greeter !== null && !screen.greeter.animated)
+                    onChainHasErrorChanged: {
+                        if (chainHasError && screen.greeter) {
+                            screen.greeter.recordShaderPackError(qsTr("Surface shader pack '%1' failed to compile").arg(screen.greeter.activeShaderPackId));
+                        }
+                    }
                 }
             }
         }
@@ -612,6 +642,20 @@ Item {
             font.features: {
                 "tnum": 1
             }
+        }
+
+        // Accessible on-screen keyboard on the active output only (available
+        // in both regular layouts and Fallback.qml).
+        ScreenKeyboard {
+            id: screenKeyboard
+
+            z: 20
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Metrics.screenInset
+            width: Math.min(720, Math.max(300, parent.width - 2 * Metrics.screenInset))
+            visible: screen._showKeyboard
+            greeter: screen.greeter
         }
     }
 

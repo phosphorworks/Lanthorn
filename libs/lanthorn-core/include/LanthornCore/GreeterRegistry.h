@@ -6,6 +6,7 @@
 #include "lanthorncore_export.h"
 
 #include <LanthornCore/PathSafety.h>
+#include <PhosphorPackages/AppProfile.h>
 
 #include <QList>
 #include <QSize>
@@ -48,6 +49,11 @@ struct PackageLoadError
     QString path = {};
     QString reason = {};
 };
+
+/// Returns Lanthorn's strict pre-login PhosphorPackages profile.
+/// Restricts code extensions to QML, JS, and GLSL shaders and allows only
+/// pre-login greeter permissions (`greeter.layout`, `greeter.widget`, `greeter.shader`).
+[[nodiscard]] LANTHORNCORE_EXPORT PhosphorPackages::AppProfile lanthornPackageProfile();
 
 /// Registry of greeter layouts and widgets backed by PhosphorRegistry.
 class LANTHORNCORE_EXPORT GreeterRegistry

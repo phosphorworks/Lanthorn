@@ -3,6 +3,7 @@
 
 #include <LanthornCore/GreeterConfig.h>
 #include <LanthornCore/GreeterRegistry.h>
+#include <LanthornCore/ShaderPackCatalog.h>
 
 #include <QDir>
 #include <QFile>
@@ -75,6 +76,7 @@ private Q_SLOTS:
         const QByteArray json = QStringLiteral(R"({
             "layout": "side",
             "lookPath": "%1",
+            "shaderPack": "frost-border",
             "hideUsers": true,
             "accountLooks": false,
             "modSearchPaths": ["/usr/share/lanthorn/packages"],
@@ -90,6 +92,7 @@ private Q_SLOTS:
         QVERIFY2(loaded.has_value(), qPrintable(loaded.error_or(QString())));
         QCOMPARE(loaded->layout, QStringLiteral("side"));
         QCOMPARE(loaded->lookPath, QFileInfo(lookDir).canonicalFilePath());
+        QCOMPARE(loaded->shaderPack, QStringLiteral("frost-border"));
         QVERIFY(loaded->hideUsers);
         QVERIFY(!loaded->accountLooks);
         QCOMPARE(loaded->modSearchPaths, QStringList({QStringLiteral("/usr/share/lanthorn/packages")}));
@@ -227,7 +230,13 @@ private Q_SLOTS:
         QVERIFY(writeFileWithMode(goodPkg + QStringLiteral("/package.json"),
                                   R"({
                                       "id": "aurora",
+                                      "version": "1.0.0",
+                                      "api_version": 1,
                                       "name": "Aurora Theme",
+                                      "permissions": {
+                                          "greeter.layout": "Provides Aurora login layout",
+                                          "greeter.widget": "Provides Glow Clock widget"
+                                      },
                                       "layouts": [
                                           {"id": "aurora", "name": "Aurora", "source": "layouts/Aurora.qml", "minimum": {"width": 900, "height": 600}}
                                       ],
@@ -247,7 +256,12 @@ private Q_SLOTS:
         QVERIFY(writeFileWithMode(escapePkg + QStringLiteral("/package.json"),
                                   R"({
                                       "id": "escape-mod",
+                                      "version": "1.0.0",
+                                      "api_version": 1,
                                       "name": "Escape Mod",
+                                      "permissions": {
+                                          "greeter.layout": "Tests path containment"
+                                      },
                                       "layouts": [
                                           {"id": "escape", "name": "Escape", "source": "../../outside.qml"},
                                           {"id": "centered", "name": "Bad Centered", "source": "../../outside.qml"}
@@ -302,6 +316,255 @@ private Q_SLOTS:
         QCOMPARE(reg.resolveLayoutForSize(QStringLiteral("escape"), QSize(1920, 1080)), QStringLiteral("fallback"));
         QCOMPARE(reg.resolveLayoutForSize(QStringLiteral("writable"), QSize(1920, 1080)), QStringLiteral("fallback"));
         QVERIFY(errors.size() >= 4);
+    }
+
+    void phosphorPackagesVettingRejectsDisallowedPermissionsAndBinaries()
+    {
+        const PhosphorPackages::AppProfile profile = lanthornPackageProfile();
+        QCOMPARE(profile.appName, QStringLiteral("lanthorn"));
+        QCOMPARE(profile.apiVersion, 1);
+        QVERIFY(profile.permissionNames.contains(QStringLiteral("greeter.layout")));
+        QVERIFY(profile.permissionNames.contains(QStringLiteral("greeter.widget")));
+        QVERIFY(profile.permissionNames.contains(QStringLiteral("greeter.shader")));
+        QVERIFY(profile.codeSuffixes.contains(QStringLiteral(".qml")));
+        QVERIFY(profile.codeSuffixes.contains(QStringLiteral(".js")));
+        QVERIFY(profile.codeSuffixes.contains(QStringLiteral(".glsl")));
+        QVERIFY(profile.codeSuffixes.contains(QStringLiteral(".frag")));
+        QVERIFY(profile.codeSuffixes.contains(QStringLiteral(".vert")));
+        QVERIFY(!profile.codeSuffixes.contains(QStringLiteral(".sh")));
+        QVERIFY(!profile.codeSuffixes.contains(QStringLiteral(".so")));
+
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QCOMPARE(::chmod(temp.path().toUtf8().constData(), 0755), 0);
+
+        const auto policy = currentUserPolicy();
+        const QString pkgRoot = temp.filePath(QStringLiteral("packages"));
+        QVERIFY(QDir().mkpath(pkgRoot));
+        QCOMPARE(::chmod(pkgRoot.toUtf8().constData(), 0755), 0);
+
+        auto makePkgDir = [&](const QString& name) {
+            const QString dir = pkgRoot + QLatin1Char('/') + name;
+            QDir().mkpath(dir);
+            ::chmod(dir.toUtf8().constData(), 0755);
+            return dir;
+        };
+
+        // 1. Disallowed permission (shell.exec).
+        const QString badPermPkg = makePkgDir(QStringLiteral("bad-perm"));
+        QVERIFY(writeFileWithMode(badPermPkg + QStringLiteral("/Layout.qml"), "import QtQuick\nItem {}\n", 0644));
+        QVERIFY(writeFileWithMode(badPermPkg + QStringLiteral("/package.json"),
+                                  R"({
+                                      "id": "bad-perm",
+                                      "version": "1.0.0",
+                                      "api_version": 1,
+                                      "permissions": {
+                                          "greeter.layout": "Custom layout",
+                                          "shell.exec": "Run arbitrary shell commands"
+                                      },
+                                      "layouts": [{"id": "bad-perm-layout", "source": "Layout.qml"}]
+                                  })",
+                                  0644));
+
+        // 2. Missing required capability permission (declares layouts without greeter.layout).
+        const QString missingPermPkg = makePkgDir(QStringLiteral("missing-perm"));
+        QVERIFY(writeFileWithMode(missingPermPkg + QStringLiteral("/Layout.qml"), "import QtQuick\nItem {}\n", 0644));
+        QVERIFY(writeFileWithMode(missingPermPkg + QStringLiteral("/package.json"),
+                                  R"({
+                                      "id": "missing-perm",
+                                      "version": "1.0.0",
+                                      "api_version": 1,
+                                      "permissions": {},
+                                      "layouts": [{"id": "missing-perm-layout", "source": "Layout.qml"}]
+                                  })",
+                                  0644));
+
+        // 3. Contains an ELF binary file.
+        const QString elfPkg = makePkgDir(QStringLiteral("elf-pkg"));
+        QVERIFY(writeFileWithMode(elfPkg + QStringLiteral("/Layout.qml"), "import QtQuick\nItem {}\n", 0644));
+        QVERIFY(writeFileWithMode(elfPkg + QStringLiteral("/payload.dat"),
+                                  QByteArray("\x7f"
+                                             "ELF\x02\x01\x01\x00",
+                                             8),
+                                  0644));
+        QVERIFY(writeFileWithMode(elfPkg + QStringLiteral("/package.json"),
+                                  R"({
+                                      "id": "elf-pkg",
+                                      "version": "1.0.0",
+                                      "api_version": 1,
+                                      "permissions": {"greeter.layout": "Provides ELF layout"},
+                                      "layouts": [{"id": "elf-layout", "source": "Layout.qml"}]
+                                  })",
+                                  0644));
+
+        // 4. Contains a shebang script file.
+        const QString shebangPkg = makePkgDir(QStringLiteral("shebang-pkg"));
+        QVERIFY(writeFileWithMode(shebangPkg + QStringLiteral("/Layout.qml"), "import QtQuick\nItem {}\n", 0644));
+        QVERIFY(writeFileWithMode(shebangPkg + QStringLiteral("/helper.txt"), "#!/bin/sh\necho pwn\n", 0644));
+        QVERIFY(writeFileWithMode(shebangPkg + QStringLiteral("/package.json"),
+                                  R"({
+                                      "id": "shebang-pkg",
+                                      "version": "1.0.0",
+                                      "api_version": 1,
+                                      "permissions": {"greeter.layout": "Provides shebang layout"},
+                                      "layouts": [{"id": "shebang-layout", "source": "Layout.qml"}]
+                                  })",
+                                  0644));
+
+        // 5. Contains an executable-mode file.
+        const QString execBitPkg = makePkgDir(QStringLiteral("execbit-pkg"));
+        QVERIFY(writeFileWithMode(execBitPkg + QStringLiteral("/Layout.qml"), "import QtQuick\nItem {}\n", 0755));
+        QVERIFY(writeFileWithMode(execBitPkg + QStringLiteral("/package.json"),
+                                  R"({
+                                      "id": "execbit-pkg",
+                                      "version": "1.0.0",
+                                      "api_version": 1,
+                                      "permissions": {"greeter.layout": "Provides exec layout"},
+                                      "layouts": [{"id": "execbit-layout", "source": "Layout.qml"}]
+                                  })",
+                                  0644));
+
+        // 6. Valid package beside the rejected ones still loads cleanly.
+        const QString cleanPkg = makePkgDir(QStringLiteral("clean-pkg"));
+        QVERIFY(writeFileWithMode(cleanPkg + QStringLiteral("/Layout.qml"), "import QtQuick\nItem {}\n", 0644));
+        QVERIFY(writeFileWithMode(cleanPkg + QStringLiteral("/package.json"),
+                                  R"({
+                                      "id": "clean-pkg",
+                                      "version": "1.2.3",
+                                      "api_version": 1,
+                                      "permissions": {"greeter.layout": "Provides clean login layout"},
+                                      "layouts": [{"id": "clean-layout", "name": "Clean", "source": "Layout.qml"}]
+                                  })",
+                                  0644));
+
+        GreeterRegistry reg;
+        reg.registerBuiltins();
+        const QList<PackageLoadError> errors = reg.loadSystemPackages({pkgRoot}, policy);
+
+        QVERIFY(reg.layout(QStringLiteral("clean-layout")).has_value());
+        QVERIFY(!reg.layout(QStringLiteral("bad-perm-layout")).has_value());
+        QVERIFY(!reg.layout(QStringLiteral("missing-perm-layout")).has_value());
+        QVERIFY(!reg.layout(QStringLiteral("elf-layout")).has_value());
+        QVERIFY(!reg.layout(QStringLiteral("shebang-layout")).has_value());
+        QVERIFY(!reg.layout(QStringLiteral("execbit-layout")).has_value());
+
+        auto hasErrorFor = [&](const QString& id, const QString& needle) {
+            for (const PackageLoadError& err : errors) {
+                if (err.packageId == id && err.reason.contains(needle, Qt::CaseInsensitive)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        QVERIFY2(hasErrorFor(QStringLiteral("bad-perm"), QStringLiteral("permission")),
+                 "Expected permission rejection diagnostic for bad-perm");
+        QVERIFY2(hasErrorFor(QStringLiteral("missing-perm"), QStringLiteral("greeter.layout")),
+                 "Expected greeter.layout permission diagnostic for missing-perm");
+        QVERIFY2(hasErrorFor(QStringLiteral("elf-pkg"), QStringLiteral("binary")),
+                 "Expected binary rejection diagnostic for elf-pkg");
+        QVERIFY2(hasErrorFor(QStringLiteral("shebang-pkg"), QStringLiteral("#!")),
+                 "Expected shebang rejection diagnostic for shebang-pkg");
+        QVERIFY2(hasErrorFor(QStringLiteral("execbit-pkg"), QStringLiteral("executable")),
+                 "Expected executable bit rejection diagnostic for execbit-pkg");
+    }
+
+    void shaderPackCatalogDiscoversVettedPacksAndRejectsUnsafePacks()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QCOMPARE(::chmod(temp.path().toUtf8().constData(), 0755), 0);
+
+        const auto policy = currentUserPolicy();
+        const QString shaderRoot = temp.filePath(QStringLiteral("shaders"));
+        QVERIFY(QDir().mkpath(shaderRoot));
+        QCOMPARE(::chmod(shaderRoot.toUtf8().constData(), 0755), 0);
+
+        // 1. Valid vetted shader pack.
+        const QString goodPack = shaderRoot + QStringLiteral("/frost-border");
+        QVERIFY(QDir().mkpath(goodPack));
+        QCOMPARE(::chmod(goodPack.toUtf8().constData(), 0755), 0);
+        const QString fragPath = goodPack + QStringLiteral("/effect.frag");
+        QVERIFY(writeFileWithMode(fragPath, "vec4 pSurface(vec2 uv) { return texture(uTexture0, uv); }\n", 0644));
+        QVERIFY(writeFileWithMode(goodPack + QStringLiteral("/metadata.json"),
+                                  R"({
+                                      "id": "frost-border",
+                                      "name": "Frost Border",
+                                      "fragmentShader": "effect.frag",
+                                      "paddingParam": "glowSize",
+                                      "parameters": [
+                                          {"id": "glowSize", "type": "float", "default": 12.0, "min": 0.0, "max": 48.0}
+                                      ]
+                                  })",
+                                  0644));
+
+        // 2. World-writable shader pack directory.
+        const QString writablePack = shaderRoot + QStringLiteral("/writable-pack");
+        QVERIFY(QDir().mkpath(writablePack));
+        QCOMPARE(::chmod(writablePack.toUtf8().constData(), 0777), 0);
+        QVERIFY(writeFileWithMode(writablePack + QStringLiteral("/effect.frag"),
+                                  "vec4 pSurface(vec2 uv) { return vec4(1.0); }\n", 0644));
+        QVERIFY(writeFileWithMode(writablePack + QStringLiteral("/metadata.json"),
+                                  R"({"id": "writable-pack", "fragmentShader": "effect.frag"})", 0644));
+
+        // 3. Symlinked shader pack directory.
+        const QString symTarget = temp.filePath(QStringLiteral("sym-shader-target"));
+        QVERIFY(QDir().mkpath(symTarget));
+        QCOMPARE(::chmod(symTarget.toUtf8().constData(), 0755), 0);
+        QVERIFY(writeFileWithMode(symTarget + QStringLiteral("/effect.frag"),
+                                  "vec4 pSurface(vec2 uv) { return vec4(1.0); }\n", 0644));
+        QVERIFY(writeFileWithMode(symTarget + QStringLiteral("/metadata.json"),
+                                  R"({"id": "symlink-pack", "fragmentShader": "effect.frag"})", 0644));
+        QCOMPARE(::symlink(symTarget.toUtf8().constData(),
+                           (shaderRoot + QStringLiteral("/symlink-pack")).toUtf8().constData()),
+                 0);
+
+        // 4. Path escape in fragmentShader.
+        const QString outsideFrag = temp.filePath(QStringLiteral("outside.frag"));
+        QVERIFY(writeFileWithMode(outsideFrag, "vec4 pSurface(vec2 uv) { return vec4(1.0); }\n", 0644));
+        const QString escapePack = shaderRoot + QStringLiteral("/escape-pack");
+        QVERIFY(QDir().mkpath(escapePack));
+        QCOMPARE(::chmod(escapePack.toUtf8().constData(), 0755), 0);
+        QVERIFY(writeFileWithMode(escapePack + QStringLiteral("/metadata.json"),
+                                  R"({"id": "escape-pack", "fragmentShader": "../../outside.frag"})", 0644));
+
+        // 5. Executable fragment shader file.
+        const QString execPack = shaderRoot + QStringLiteral("/exec-pack");
+        QVERIFY(QDir().mkpath(execPack));
+        QCOMPARE(::chmod(execPack.toUtf8().constData(), 0755), 0);
+        QVERIFY(writeFileWithMode(execPack + QStringLiteral("/effect.frag"),
+                                  "vec4 pSurface(vec2 uv) { return vec4(1.0); }\n", 0755));
+        QVERIFY(writeFileWithMode(execPack + QStringLiteral("/metadata.json"),
+                                  R"({"id": "exec-pack", "fragmentShader": "effect.frag"})", 0644));
+
+        ShaderPackCatalog catalog;
+        const QList<ShaderPackLoadError> errors =
+            catalog.loadSystemPacks({temp.filePath(QStringLiteral("absent-shaders")), shaderRoot}, policy);
+
+        QVERIFY(catalog.hasPack(QStringLiteral("frost-border")));
+        QCOMPARE(catalog.packIds(), QStringList({QStringLiteral("frost-border")}));
+        QVERIFY(!catalog.hasPack(QStringLiteral("writable-pack")));
+        QVERIFY(!catalog.hasPack(QStringLiteral("symlink-pack")));
+        QVERIFY(!catalog.hasPack(QStringLiteral("escape-pack")));
+        QVERIFY(!catalog.hasPack(QStringLiteral("exec-pack")));
+        QCOMPARE(errors.size(), 4);
+
+        const auto packOpt = catalog.pack(QStringLiteral("frost-border"));
+        QVERIFY(packOpt.has_value());
+        QCOMPARE(packOpt->fragmentShaderPath, QFileInfo(fragPath).canonicalFilePath());
+        QCOMPARE(catalog.outerPadding(QStringLiteral("frost-border")), 12.0);
+
+        const PhosphorSurfaceShaders::SurfaceThemeColors theme{
+            QColor(0x3b, 0x82, 0xf6),
+            QColor(0x33, 0x41, 0x55),
+            QColor(0x0b, 0x10, 0x20),
+            QColor(0xe6, 0xed, 0xff),
+        };
+        const QVariantMap stage = catalog.composeStageMap(QStringLiteral("frost-border"), theme);
+        QVERIFY(!stage.isEmpty());
+        QCOMPARE(stage.value(QStringLiteral("source")).toUrl(),
+                 QUrl::fromLocalFile(QFileInfo(fragPath).canonicalFilePath()));
+        QVERIFY(stage.value(QStringLiteral("preamble")).toString().contains(QStringLiteral("p_glowSize")));
     }
 };
 

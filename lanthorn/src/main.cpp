@@ -5,6 +5,7 @@
 #include "OutputWindowManager.h"
 #include "ShotController.h"
 
+#include <LanthornCore/LookExporter.h>
 #include <LanthornCore/Version.h>
 #include <PhosphorDesign/Fonts.h>
 #include <PhosphorPaths/QmlRuntime.h>
@@ -33,6 +34,7 @@
 Q_IMPORT_QML_PLUGIN(org_phosphor_works_lanthornPlugin)
 Q_IMPORT_QML_PLUGIN(Phosphor_DesignPlugin)
 Q_IMPORT_QML_PLUGIN(Phosphor_PowerPlugin)
+Q_IMPORT_QML_PLUGIN(org_phosphor_surfacePlugin)
 
 namespace {
 
@@ -42,6 +44,16 @@ bool hasShotArg(int argc, char* argv[])
 {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--shot") == 0 || std::strncmp(argv[i], "--shot=", 7) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hasExportLookArg(int argc, char* argv[])
+{
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--export-look") == 0 || std::strncmp(argv[i], "--export-look=", 14) == 0) {
             return true;
         }
     }
@@ -68,7 +80,48 @@ int main(int argc, char* argv[])
     PhosphorPaths::setAppDirectoryName(QStringLiteral("lanthorn"));
 
     const bool shotMode = hasShotArg(argc, argv);
+    const bool exportLookMode = hasExportLookArg(argc, argv);
     const bool infoMode = hasHeadlessInfoArg(argc, argv);
+
+    if (exportLookMode) {
+        QCoreApplication app(argc, argv);
+        QCoreApplication::setApplicationName(QStringLiteral("lanthorn"));
+        QCoreApplication::setApplicationVersion(LanthornCore::version());
+
+        QCommandLineParser parser;
+        parser.setApplicationDescription(QStringLiteral("Export a Lambent look preset for Lanthorn."));
+        parser.addHelpOption();
+        parser.addVersionOption();
+        const QCommandLineOption exportLookOpt(QStringLiteral("export-look"),
+                                               QStringLiteral("Path to a Lambent AppearanceStore preset JSON file."),
+                                               QStringLiteral("preset.json"));
+        const QCommandLineOption targetOpt(
+            QStringLiteral("target"),
+            QStringLiteral("Target look directory (for example /var/lib/lanthorn/looks/<user>)."),
+            QStringLiteral("dir"));
+        parser.addOption(exportLookOpt);
+        parser.addOption(targetOpt);
+        parser.process(app);
+
+        const QString presetPath = parser.value(exportLookOpt);
+        const QString targetDir = parser.value(targetOpt);
+        if (presetPath.isEmpty()) {
+            std::cerr << "lanthorn: --export-look requires a preset JSON path\n";
+            return 1;
+        }
+        if (targetDir.isEmpty()) {
+            std::cerr << "lanthorn: --target <dir> is required with --export-look\n";
+            return 1;
+        }
+
+        const auto exported = LanthornCore::exportLookFromPreset(presetPath, targetDir);
+        if (!exported) {
+            std::cerr << "lanthorn: " << exported.error().toStdString() << '\n';
+            return 1;
+        }
+        std::cout << exported->toStdString() << '\n';
+        return 0;
+    }
 
     if (shotMode || infoMode) {
         if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
@@ -124,6 +177,12 @@ int main(int argc, char* argv[])
     const QCommandLineOption layoutOpt(QStringLiteral("layout"),
                                        QStringLiteral("Override layout (centered|side|minimal|fallback)."),
                                        QStringLiteral("layout"));
+    const QCommandLineOption exportLookOpt(
+        QStringLiteral("export-look"),
+        QStringLiteral("Export a Lambent appearance preset JSON into --target and exit."),
+        QStringLiteral("preset.json"));
+    const QCommandLineOption targetOpt(QStringLiteral("target"), QStringLiteral("Target directory for --export-look."),
+                                       QStringLiteral("dir"));
 
     parser.addOption(configOpt);
     parser.addOption(socketOpt);
@@ -132,6 +191,8 @@ int main(int argc, char* argv[])
     parser.addOption(sizeOpt);
     parser.addOption(schemeOpt);
     parser.addOption(layoutOpt);
+    parser.addOption(exportLookOpt);
+    parser.addOption(targetOpt);
     parser.process(app);
 
     (void)PhosphorDesign::registerFonts();

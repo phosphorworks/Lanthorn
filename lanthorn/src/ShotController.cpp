@@ -113,11 +113,11 @@ ShotState baseShotState()
 QStringList ShotController::supportedPresets()
 {
     return {
-        QStringLiteral("centered"),       QStringLiteral("side"),
-        QStringLiteral("minimal"),        QStringLiteral("fallback"),
-        QStringLiteral("auth-error"),     QStringLiteral("multi-step"),
-        QStringLiteral("reduced-motion"), QStringLiteral("secondary-output"),
-        QStringLiteral("handoff"),
+        QStringLiteral("centered"),        QStringLiteral("side"),
+        QStringLiteral("minimal"),         QStringLiteral("fallback"),
+        QStringLiteral("auth-error"),      QStringLiteral("multi-step"),
+        QStringLiteral("reduced-motion"),  QStringLiteral("secondary-output"),
+        QStringLiteral("screen-keyboard"), QStringLiteral("handoff"),
     };
 }
 
@@ -177,6 +177,8 @@ std::expected<ShotState, QString> ShotController::buildPresetState(const QString
         state.messageKind = QStringLiteral("error");
     } else if (name == QLatin1String("secondary-output")) {
         state.activeOutputName = QStringLiteral("__other_output__");
+    } else if (name == QLatin1String("screen-keyboard")) {
+        state.screenKeyboard = true;
     } else if (name == QLatin1String("handoff")) {
         state.stage = QStringLiteral("session");
         state.phase = QStringLiteral("open");

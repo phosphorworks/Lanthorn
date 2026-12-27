@@ -6,10 +6,12 @@
 #include "ShotController.h"
 
 #include <LanthornCore/GreeterRegistry.h>
+#include <LanthornCore/LookExporter.h>
 #include <PhosphorDesign/Fonts.h>
 #include <PhosphorServiceNetwork/QmlRegistration.h>
 #include <PhosphorServiceSession/QmlRegistration.h>
 #include <PhosphorServiceUPower/QmlRegistration.h>
+#include <PhosphorTheme/AppearanceStore.h>
 
 #include <QDir>
 #include <QFile>
@@ -40,6 +42,7 @@
 Q_IMPORT_QML_PLUGIN(org_phosphor_works_lanthornPlugin)
 Q_IMPORT_QML_PLUGIN(Phosphor_DesignPlugin)
 Q_IMPORT_QML_PLUGIN(Phosphor_PowerPlugin)
+Q_IMPORT_QML_PLUGIN(org_phosphor_surfacePlugin)
 
 namespace {
 
@@ -343,11 +346,9 @@ private Q_SLOTS:
                               "[Desktop Entry]\nName=Phosphor\nExec=phosphor-session\nDesktopNames=Phosphor;\n"));
 
         const QString cfgPath = temp.filePath(QStringLiteral("config.json"));
-        QVERIFY(
-            writeTextFile(cfgPath,
-                          QStringLiteral(R"({"layout":"centered","modSearchPaths":[],"looksDir":"","stateDir":"%1"})")
-                              .arg(stateDir)
-                              .toUtf8()));
+        QVERIFY(writeTextFile(
+            cfgPath,
+            QStringLiteral(R"({"layout":"centered","modSearchPaths":[],"stateDir":"%1"})").arg(stateDir).toUtf8()));
 
         int stageStep = 0;
         FakeGreetdServer server(sockPath, [&stageStep](QLocalSocket* s, const QJsonObject& req) {
@@ -785,11 +786,11 @@ private Q_SLOTS:
         QVERIFY(temp.isValid());
 
         const QStringList presets = {
-            QStringLiteral("centered"),       QStringLiteral("side"),
-            QStringLiteral("minimal"),        QStringLiteral("fallback"),
-            QStringLiteral("auth-error"),     QStringLiteral("multi-step"),
-            QStringLiteral("reduced-motion"), QStringLiteral("secondary-output"),
-            QStringLiteral("handoff"),
+            QStringLiteral("centered"),        QStringLiteral("side"),
+            QStringLiteral("minimal"),         QStringLiteral("fallback"),
+            QStringLiteral("auth-error"),      QStringLiteral("multi-step"),
+            QStringLiteral("reduced-motion"),  QStringLiteral("secondary-output"),
+            QStringLiteral("screen-keyboard"), QStringLiteral("handoff"),
         };
 
         for (const QString& preset : presets) {
@@ -828,6 +829,506 @@ private Q_SLOTS:
             QCOMPARE(rendered.size(), QSize(1280, 800));
             QVERIFY2(capture.warnings.isEmpty(), qPrintable(capture.warnings.join(QLatin1Char('\n'))));
         }
+    }
+
+    void screenKeyboardTypesDraftAndTypedNameAndSubmitsWithoutStealingFocus()
+    {
+        ScopedWarningCapture capture;
+
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QCOMPARE(::chmod(temp.path().toUtf8().constData(), 0755), 0);
+
+        const QString wlDir = temp.filePath(QStringLiteral("wayland-sessions"));
+        const QString x11Dir = temp.filePath(QStringLiteral("xsessions"));
+        const QString stateDir = temp.filePath(QStringLiteral("state"));
+        const QString sockPath = temp.filePath(QStringLiteral("greetd-osk.sock"));
+        QVERIFY(QDir().mkpath(wlDir));
+        QVERIFY(QDir().mkpath(x11Dir));
+        QVERIFY(QDir().mkpath(stateDir));
+        QVERIFY(writeTextFile(wlDir + QStringLiteral("/phosphor.desktop"),
+                              "[Desktop Entry]\nName=Phosphor\nExec=phosphor-session\nDesktopNames=Phosphor;\n"));
+
+        const QString cfgPath = temp.filePath(QStringLiteral("config.json"));
+        QVERIFY(writeTextFile(
+            cfgPath,
+            QStringLiteral(R"({"layout":"centered","modSearchPaths":[],"shaderPackPaths":[],"stateDir":"%1"})")
+                .arg(stateDir)
+                .toUtf8()));
+
+        QString receivedUser;
+        QString receivedAnswer;
+        FakeGreetdServer server(sockPath, [&receivedUser, &receivedAnswer](QLocalSocket* s, const QJsonObject& req) {
+            const QString type = req.value(QLatin1String("type")).toString();
+            QJsonObject resp;
+            if (type == QLatin1String("create_session")) {
+                receivedUser = req.value(QLatin1String("username")).toString();
+                resp.insert(QLatin1String("type"), QStringLiteral("auth_message"));
+                resp.insert(QLatin1String("auth_message_type"), QStringLiteral("secret"));
+                resp.insert(QLatin1String("auth_message"), QStringLiteral("Password"));
+            } else if (type == QLatin1String("post_auth_message_response")) {
+                receivedAnswer = req.value(QLatin1String("response")).toString();
+                resp.insert(QLatin1String("type"), QStringLiteral("success"));
+            } else if (type == QLatin1String("start_session")) {
+                resp.insert(QLatin1String("type"), QStringLiteral("success"));
+            } else if (type == QLatin1String("cancel_session")) {
+                resp.insert(QLatin1String("type"), QStringLiteral("success"));
+            }
+            s->write(makeGreetdFrame(resp));
+            s->flush();
+        });
+        QVERIFY(server.isListening());
+
+        LanthornApp::GreeterAppController controller;
+        controller.model().sessionCatalog().setWaylandDirs({wlDir});
+        controller.model().sessionCatalog().setX11Dirs({x11Dir});
+        controller.model().userCatalog().setAccountsProvider(
+            []() -> std::expected<QList<LanthornCore::UserEntry>, QString> {
+                return QList<LanthornCore::UserEntry>{
+                    LanthornCore::UserEntry{.username = QStringLiteral("tomas"),
+                                            .displayName = QStringLiteral("Tomas Lind"),
+                                            .uid = 1001},
+                };
+            });
+        controller.model().userCatalog().setActiveSessionsProvider([]() -> std::expected<QSet<QString>, QString> {
+            return QSet<QString>{};
+        });
+
+        LanthornApp::GreeterAppController::InitOptions initOpts;
+        initOpts.configPath = cfgPath;
+        initOpts.socketPath = sockPath;
+        initOpts.connectSystemServices = false;
+        initOpts.connectKioskBridge = false;
+        initOpts.startClock = false;
+        initOpts.pathPolicy = currentUserPolicy();
+        controller.initialize(initOpts);
+        controller.setAnimated(false);
+
+        QQmlEngine engine;
+        LanthornApp::OutputWindowManager manager(&engine, &controller);
+        LanthornApp::OutputWindowManager::Options opts;
+        opts.forceWindowed = true;
+        opts.fallbackWindowSize = QSize(1280, 800);
+        opts.showWindows = true;
+        QVERIFY(manager.start(opts));
+
+        QQuickWindow* win = manager.activeWindow();
+        QVERIFY(win != nullptr);
+        const QString outputName = win->property("outputName").toString();
+        controller.setActiveOutputName(outputName);
+        win->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(win, 2000));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+
+        auto* keyboard = win->findChild<QQuickItem*>(QStringLiteral("screenKeyboard"));
+        QVERIFY(keyboard != nullptr);
+        QVERIFY(!keyboard->isVisible());
+
+        // Toggle screenKeyboard on -> becomes visible on the active output.
+        controller.setScreenKeyboard(true);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QVERIFY(keyboard->isVisible());
+
+        auto* promptField = win->findChild<QQuickItem*>(QStringLiteral("promptField"));
+        QVERIFY(promptField != nullptr);
+        promptField->forceActiveFocus();
+        QTRY_VERIFY(promptField->hasActiveFocus());
+
+        auto tapKey = [&](const QString& objectName) -> bool {
+            const QList<QQuickItem*> matches = findVisualChildrenByName(keyboard, objectName);
+            if (matches.isEmpty()) {
+                qWarning("Missing key: %s", qPrintable(objectName));
+                return false;
+            }
+            QQuickItem* key = matches.first();
+            const QPointF center = key->mapToScene(QPointF(key->width() / 2.0, key->height() / 2.0));
+            QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            return true;
+        };
+
+        // Tap keys into draft and verify focus never leaves promptField.
+        QVERIFY(tapKey(QStringLiteral("oskKey_p")));
+        QVERIFY(tapKey(QStringLiteral("oskKey_w")));
+        QVERIFY(tapKey(QStringLiteral("oskKey_x")));
+        QCOMPARE(controller.draft(), QStringLiteral("pwx"));
+        QVERIFY(promptField->hasActiveFocus());
+
+        // Backspace removes the last character.
+        QVERIFY(tapKey(QStringLiteral("oskBackspaceKey")));
+        QCOMPARE(controller.draft(), QStringLiteral("pw"));
+        QVERIFY(promptField->hasActiveFocus());
+
+        // Shift produces one uppercase letter then auto-releases.
+        QVERIFY(tapKey(QStringLiteral("oskShiftKey")));
+        QVERIFY(tapKey(QStringLiteral("oskKey_A")));
+        QVERIFY(tapKey(QStringLiteral("oskKey_b")));
+        QCOMPARE(controller.draft(), QStringLiteral("pwAb"));
+
+        // Mode switch opens numbers/symbols layer and back to letters.
+        QVERIFY(tapKey(QStringLiteral("oskModeKey")));
+        QVERIFY(tapKey(QStringLiteral("oskKey_7")));
+        QCOMPARE(controller.draft(), QStringLiteral("pwAb7"));
+        QVERIFY(tapKey(QStringLiteral("oskModeKey")));
+
+        // Clear wipes the active input.
+        QVERIFY(tapKey(QStringLiteral("oskClearKey")));
+        QVERIFY(controller.draft().isEmpty());
+
+        // Search page ("all") disables OSK input so hidden prompt cannot receive chars.
+        controller.setPage(QStringLiteral("all"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QVERIFY(tapKey(QStringLiteral("oskKey_z")));
+        QVERIFY(controller.draft().isEmpty());
+        controller.setPage(QStringLiteral("main"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+
+        // In "name" mode: hardware typing followed by OSK typing and Clear keeps
+        // manualUsernameField.text synchronized without losing its connection.
+        controller.askManualName();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        auto* manualNameField = win->findChild<QQuickItem*>(QStringLiteral("manualUsernameField"));
+        QVERIFY(manualNameField != nullptr);
+        manualNameField->setProperty("text", QStringLiteral("ma"));
+        QVERIFY(QMetaObject::invokeMethod(manualNameField, "textEdited"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QCOMPARE(controller.typedName(), QStringLiteral("ma"));
+
+        QVERIFY(tapKey(QStringLiteral("oskKey_y")));
+        QVERIFY(tapKey(QStringLiteral("oskKey_a")));
+        QCOMPARE(controller.typedName(), QStringLiteral("maya"));
+        QCOMPARE(manualNameField->property("text").toString(), QStringLiteral("maya"));
+
+        QVERIFY(tapKey(QStringLiteral("oskClearKey")));
+        QVERIFY(controller.typedName().isEmpty());
+        QVERIFY(manualNameField->property("text").toString().isEmpty());
+
+        // Manual username -> oskSubmitKey -> subsequent OSK keys go into draft (NOT typedName!).
+        QVERIFY(tapKey(QStringLiteral("oskKey_a")));
+        QVERIFY(tapKey(QStringLiteral("oskKey_l")));
+        QCOMPARE(controller.typedName(), QStringLiteral("al"));
+        QVERIFY(tapKey(QStringLiteral("oskSubmitKey")));
+        QTRY_COMPARE(receivedUser, QStringLiteral("al"));
+        QTRY_COMPARE(controller.phase(), QStringLiteral("idle"));
+        QCOMPARE(controller.activeInputField(), QStringLiteral("draft"));
+
+        QVERIFY(tapKey(QStringLiteral("oskKey_o")));
+        QVERIFY(tapKey(QStringLiteral("oskKey_k")));
+        QCOMPARE(controller.typedName(), QStringLiteral("al"));
+        QCOMPARE(controller.draft(), QStringLiteral("ok"));
+
+        // Secondary output never shows the on-screen keyboard.
+        controller.setActiveOutputName(QStringLiteral("__other_output__"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QVERIFY(!keyboard->isVisible());
+        controller.setActiveOutputName(outputName);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QVERIFY(keyboard->isVisible());
+
+        // Tap Submit to complete authentication with the OSK-typed password.
+        QSignalSpy handoffDoneSpy(&controller, &LanthornApp::GreeterAppController::handoffCompleted);
+        QVERIFY(tapKey(QStringLiteral("oskSubmitKey")));
+        QTRY_COMPARE(handoffDoneSpy.count(), 1);
+        QCOMPARE(receivedAnswer, QStringLiteral("ok"));
+        QCOMPARE(controller.stage(), QStringLiteral("session"));
+
+        manager.stop();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QVERIFY2(capture.warnings.isEmpty(), qPrintable(capture.warnings.join(QLatin1Char('\n'))));
+    }
+
+    void screenKeyboardEditsFallbackUsernameFromListMode()
+    {
+        ScopedWarningCapture capture;
+
+        LanthornApp::GreeterAppController controller;
+        auto state = LanthornApp::ShotController::buildPresetState(QStringLiteral("fallback"));
+        QVERIFY(state.has_value());
+        state->captureMode = false;
+        state->screenKeyboard = true;
+        controller.applyShotState(*state);
+        QCOMPARE(controller.entryMode(), QStringLiteral("list"));
+        QCOMPARE(controller.currentUsername(), QStringLiteral("maya"));
+
+        QQmlEngine engine;
+        LanthornApp::OutputWindowManager manager(&engine, &controller);
+        LanthornApp::OutputWindowManager::Options opts;
+        opts.forceWindowed = true;
+        opts.fallbackWindowSize = QSize(1280, 800);
+        opts.showWindows = true;
+        QVERIFY(manager.start(opts));
+
+        QQuickWindow* win = manager.activeWindow();
+        QVERIFY(win != nullptr);
+        controller.setActiveOutputName(win->property("outputName").toString());
+        win->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(win, 2000));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+
+        auto* keyboard = win->findChild<QQuickItem*>(QStringLiteral("screenKeyboard"));
+        auto* userField = win->findChild<QQuickItem*>(QStringLiteral("fallbackUserField"));
+        QVERIFY(keyboard != nullptr);
+        QVERIFY(keyboard->isVisible());
+        QVERIFY(userField != nullptr);
+
+        userField->forceActiveFocus();
+        QTRY_VERIFY(userField->hasActiveFocus());
+        QCOMPARE(controller.activeInputField(), QStringLiteral("username"));
+
+        auto tapKey = [&](const QString& objectName) -> bool {
+            const QList<QQuickItem*> matches = findVisualChildrenByName(keyboard, objectName);
+            if (matches.isEmpty()) {
+                return false;
+            }
+            QQuickItem* key = matches.first();
+            const QPointF center = key->mapToScene(QPointF(key->width() / 2.0, key->height() / 2.0));
+            QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            return true;
+        };
+
+        QVERIFY(tapKey(QStringLiteral("oskKey_s")));
+        QCOMPARE(controller.entryMode(), QStringLiteral("name"));
+        QCOMPARE(controller.typedName(), QStringLiteral("mayas"));
+        QCOMPARE(userField->property("text").toString(), QStringLiteral("mayas"));
+
+        QVERIFY(tapKey(QStringLiteral("oskBackspaceKey")));
+        QCOMPARE(controller.typedName(), QStringLiteral("maya"));
+        QCOMPARE(userField->property("text").toString(), QStringLiteral("maya"));
+
+        manager.stop();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QVERIFY2(capture.warnings.isEmpty(), qPrintable(capture.warnings.join(QLatin1Char('\n'))));
+    }
+
+    void shaderPackLoaderTogglesAcrossHighContrastSecondaryFallbackAndHandoff()
+    {
+        ScopedWarningCapture capture;
+
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QCOMPARE(::chmod(temp.path().toUtf8().constData(), 0755), 0);
+
+        const QString shaderRoot = temp.filePath(QStringLiteral("shaders"));
+        const QString packDir = shaderRoot + QStringLiteral("/frost");
+        const QString wlDir = temp.filePath(QStringLiteral("wayland-sessions"));
+        const QString stateDir = temp.filePath(QStringLiteral("state"));
+        const QString sockPath = temp.filePath(QStringLiteral("greetd-shader.sock"));
+        QVERIFY(QDir().mkpath(packDir));
+        QVERIFY(QDir().mkpath(wlDir));
+        QVERIFY(QDir().mkpath(stateDir));
+        QCOMPARE(::chmod(shaderRoot.toUtf8().constData(), 0755), 0);
+        QCOMPARE(::chmod(packDir.toUtf8().constData(), 0755), 0);
+        QVERIFY(writeTextFile(packDir + QStringLiteral("/effect.vert"),
+                              "#version 450\n"
+                              "layout(location = 0) in vec2 position;\n"
+                              "layout(location = 1) in vec2 texCoord;\n"
+                              "layout(location = 0) out vec2 vTexCoord;\n"
+                              "void main() {\n"
+                              "    vTexCoord = texCoord;\n"
+                              "    gl_Position = vec4(position, 0.0, 1.0);\n"
+                              "}\n"));
+        QVERIFY(writeTextFile(packDir + QStringLiteral("/effect.frag"),
+                              "#version 450\n"
+                              "layout(location = 0) in vec2 vTexCoord;\n"
+                              "layout(location = 0) out vec4 fragColor;\n"
+                              "void main() {\n"
+                              "    fragColor = vec4(vTexCoord, 0.0, 1.0);\n"
+                              "}\n"));
+        QVERIFY(writeTextFile(
+            packDir + QStringLiteral("/metadata.json"),
+            R"({"id":"frost","name":"Frost","vertexShader":"effect.vert","fragmentShader":"effect.frag"})"));
+        QVERIFY(writeTextFile(wlDir + QStringLiteral("/phosphor.desktop"),
+                              "[Desktop Entry]\nName=Phosphor\nExec=phosphor-session\nDesktopNames=Phosphor;\n"));
+
+        const QString cfgPath = temp.filePath(QStringLiteral("config.json"));
+        QVERIFY(writeTextFile(
+            cfgPath,
+            QStringLiteral(
+                R"({"layout":"centered","shaderPack":"frost","modSearchPaths":[],"shaderPackPaths":["%1"],"stateDir":"%2"})")
+                .arg(shaderRoot, stateDir)
+                .toUtf8()));
+
+        FakeGreetdServer server(sockPath, [](QLocalSocket* s, const QJsonObject& req) {
+            const QString type = req.value(QLatin1String("type")).toString();
+            QJsonObject resp;
+            if (type == QLatin1String("create_session")) {
+                resp.insert(QLatin1String("type"), QStringLiteral("auth_message"));
+                resp.insert(QLatin1String("auth_message_type"), QStringLiteral("secret"));
+                resp.insert(QLatin1String("auth_message"), QStringLiteral("Password"));
+            } else if (type == QLatin1String("post_auth_message_response") || type == QLatin1String("start_session")) {
+                resp.insert(QLatin1String("type"), QStringLiteral("success"));
+            }
+            s->write(makeGreetdFrame(resp));
+            s->flush();
+        });
+        QVERIFY(server.isListening());
+
+        LanthornApp::GreeterAppController controller;
+        controller.model().sessionCatalog().setWaylandDirs({wlDir});
+        controller.model().sessionCatalog().setX11Dirs({});
+        controller.model().userCatalog().setAccountsProvider(
+            []() -> std::expected<QList<LanthornCore::UserEntry>, QString> {
+                return QList<LanthornCore::UserEntry>{
+                    LanthornCore::UserEntry{.username = QStringLiteral("maya"),
+                                            .displayName = QStringLiteral("Maya Okafor"),
+                                            .uid = 1000},
+                };
+            });
+        controller.model().userCatalog().setActiveSessionsProvider([]() -> std::expected<QSet<QString>, QString> {
+            return QSet<QString>{};
+        });
+
+        LanthornApp::GreeterAppController::InitOptions initOpts;
+        initOpts.configPath = cfgPath;
+        initOpts.socketPath = sockPath;
+        initOpts.connectSystemServices = false;
+        initOpts.connectKioskBridge = false;
+        initOpts.startClock = false;
+        initOpts.pathPolicy = currentUserPolicy();
+        controller.initialize(initOpts);
+        controller.setAnimated(false);
+
+        QCOMPARE(controller.activeShaderPackId(), QStringLiteral("frost"));
+        QCOMPARE(controller.shaderDecorationChain().size(), 1);
+        QVERIFY(controller.shaderPackErrors().isEmpty());
+
+        QQmlEngine engine;
+        LanthornApp::OutputWindowManager manager(&engine, &controller);
+        LanthornApp::OutputWindowManager::Options opts;
+        opts.forceWindowed = true;
+        opts.fallbackWindowSize = QSize(1280, 800);
+        opts.showWindows = true;
+        QVERIFY(manager.start(opts));
+
+        QQuickWindow* win = manager.activeWindow();
+        QVERIFY(win != nullptr);
+        const QString outputName = win->property("outputName").toString();
+        controller.setActiveOutputName(outputName);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+
+        auto* shaderLoader = win->findChild<QQuickItem*>(QStringLiteral("shaderDecorationLoader"));
+        QVERIFY(shaderLoader != nullptr);
+        QTRY_VERIFY(shaderLoader->property("active").toBool());
+
+        // High contrast strictly disables surface shaders and deactivates the loader.
+        controller.setHighContrast(true);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QVERIFY(controller.shaderDecorationChain().isEmpty());
+        QCOMPARE(controller.shaderOuterPadding(), 0.0);
+        QVERIFY(!shaderLoader->property("active").toBool());
+
+        controller.setHighContrast(false);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QCOMPARE(controller.shaderDecorationChain().size(), 1);
+        QVERIFY(shaderLoader->property("active").toBool());
+
+        // Secondary output deactivates the shader decoration loader.
+        controller.setActiveOutputName(QStringLiteral("__other_output__"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QVERIFY(!shaderLoader->property("active").toBool());
+
+        controller.setActiveOutputName(outputName);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QVERIFY(shaderLoader->property("active").toBool());
+
+        // Session handoff deactivates the shader decoration loader once layout fades out.
+        QSignalSpy handoffSpy(&controller, &LanthornApp::GreeterAppController::handoffCompleted);
+        controller.setDraft(QStringLiteral("pass"));
+        controller.submit();
+        QTRY_COMPARE(handoffSpy.count(), 1);
+        QCOMPARE(controller.stage(), QStringLiteral("session"));
+        QTRY_VERIFY(!shaderLoader->property("active").toBool());
+
+        // Fallback / failed mod strictly disables surface shaders and keeps loader inactive.
+        controller.reportModLoadFailure(QStringLiteral("broken-mod"), QStringLiteral("syntax error"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QVERIFY(controller.failed());
+        QVERIFY(controller.shaderDecorationChain().isEmpty());
+        QCOMPARE(controller.shaderOuterPadding(), 0.0);
+        QVERIFY(!shaderLoader->property("active").toBool());
+
+        manager.stop();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QVERIFY2(capture.warnings.isEmpty(), qPrintable(capture.warnings.join(QLatin1Char('\n'))));
+    }
+
+    void exportedLookRoundTripsThroughAppearanceStoreAndController()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QCOMPARE(::chmod(temp.path().toUtf8().constData(), 0755), 0);
+
+        // Write a real 4x4 PNG wallpaper into a simulated $HOME directory.
+        const QString homeDir = temp.filePath(QStringLiteral("home"));
+        QVERIFY(QDir().mkpath(homeDir));
+        const QString srcWp = homeDir + QStringLiteral("/sky.png");
+        QImage wpImage(4, 4, QImage::Format_RGBA8888);
+        wpImage.fill(QColor(0x22, 0x33, 0x55));
+        QVERIFY(wpImage.save(srcWp, "PNG"));
+
+        const QString presetPath = homeDir + QStringLiteral("/preset.json");
+        const QJsonObject preset{
+            {QStringLiteral("version"), 1},
+            {QStringLiteral("settings"),
+             QJsonObject{
+                 {QStringLiteral("palette"), QStringLiteral("ember")},
+                 {QStringLiteral("wallpapers"),
+                  QJsonObject{
+                      {QString(),
+                       QJsonObject{
+                           {QStringLiteral("path"), srcWp},
+                           {QStringLiteral("fit"), QStringLiteral("fill")},
+                       }},
+                  }},
+             }},
+        };
+        QVERIFY(writeTextFile(presetPath, QJsonDocument(preset).toJson(QJsonDocument::Indented), 0600));
+
+        const QString exportedDir = temp.filePath(QStringLiteral("looks/maya"));
+        const auto exported = LanthornCore::exportLookFromPreset(presetPath, exportedDir);
+        QVERIFY2(exported.has_value(), qPrintable(exported.error_or(QString())));
+
+        // Verify PhosphorTheme::AppearanceStore reads the exported appearance.json cleanly.
+        PhosphorTheme::AppearanceStore store(*exported);
+        QVERIFY2(!store.neverRead(), qPrintable(store.error()));
+        QVERIFY2(!store.unreadable(), qPrintable(store.error()));
+        QCOMPARE(store.primaryWallpaper(),
+                 QFileInfo(QDir(exportedDir).filePath(QStringLiteral("wallpaper.png"))).canonicalFilePath());
+        QVERIFY(!store.roles().isEmpty());
+
+        // Verify GreeterAppController loads the exported look directory cleanly.
+        const QString stateDir = temp.filePath(QStringLiteral("state"));
+        QVERIFY(QDir().mkpath(stateDir));
+        const QString cfgPath = temp.filePath(QStringLiteral("config.json"));
+        QVERIFY(writeTextFile(
+            cfgPath,
+            QStringLiteral(
+                R"({"layout":"centered","lookPath":"%1","modSearchPaths":[],"shaderPackPaths":[],"stateDir":"%2"})")
+                .arg(QFileInfo(exportedDir).canonicalFilePath(), stateDir)
+                .toUtf8()));
+
+        LanthornApp::GreeterAppController controller;
+        controller.model().sessionCatalog().setWaylandDirs({});
+        controller.model().sessionCatalog().setX11Dirs({});
+        controller.model().userCatalog().setAccountsProvider(
+            []() -> std::expected<QList<LanthornCore::UserEntry>, QString> {
+                return QList<LanthornCore::UserEntry>{};
+            });
+
+        LanthornApp::GreeterAppController::InitOptions initOpts;
+        initOpts.configPath = cfgPath;
+        initOpts.connectSystemServices = false;
+        initOpts.connectKioskBridge = false;
+        initOpts.startClock = false;
+        initOpts.pathPolicy = currentUserPolicy();
+        controller.initialize(initOpts);
+
+        QCOMPARE(controller.wallpaperSource(),
+                 QUrl::fromLocalFile(
+                     QFileInfo(QDir(exportedDir).filePath(QStringLiteral("wallpaper.png"))).canonicalFilePath()));
+        QVERIFY(!controller.paletteRoles().isEmpty());
+        QVERIFY(controller.backdropLuminance() >= 0.0);
     }
 };
 

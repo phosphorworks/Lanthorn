@@ -25,6 +25,7 @@ set(_lanthorn_qml_files
     qml/widgets/AccessWidget.qml
     qml/widgets/HostWidget.qml
     qml/widgets/StatusWidget.qml
+    qml/widgets/ScreenKeyboard.qml
 )
 
 # Strip leading "qml/" so resource URLs match GreeterRegistry's canonical paths:
@@ -50,6 +51,7 @@ qt_add_qml_module(lanthorn_ui
     DEPENDENCIES
         Phosphor.Design
         Phosphor.Power
+        org.phosphor.surface
     SOURCES
         src/PhosphorKioskBridge.h
         src/PhosphorKioskBridge.cpp
@@ -88,6 +90,10 @@ target_link_libraries(lanthorn_ui
         PhosphorLayer::Wayland
         PhosphorIpc::PhosphorIpc
         PhosphorPaths::PhosphorPaths
+        PhosphorSurface::PhosphorSurface
+        PhosphorSurfaceQuick::PhosphorSurfaceQuick
+        PhosphorSurfaceQuick::PhosphorSurfaceQuickQml
+        PhosphorSurfaceQuickQmlplugin
         PhosphorWayland::PhosphorWayland
 )
 

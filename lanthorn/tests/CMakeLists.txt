@@ -24,3 +24,19 @@ endfunction()
 lanthorn_add_test(test_main_window test_main_window.cpp)
 lanthorn_add_test(test_greeter_ui test_greeter_ui.cpp)
 lanthorn_add_test(test_kiosk_bridge test_kiosk_bridge.cpp)
+
+set(LANTHORN_PHOSPHOR_BIN "" CACHE FILEPATH
+    "Optional path to a phosphor compositor binary for kiosk integration smoke checks")
+
+lanthorn_add_test(test_kiosk_integration test_kiosk_integration.cpp)
+add_dependencies(test_kiosk_integration lanthorn)
+target_compile_definitions(test_kiosk_integration
+    PRIVATE
+        LANTHORN_BIN_PATH="$<TARGET_FILE:lanthorn>"
+)
+if(LANTHORN_PHOSPHOR_BIN)
+    target_compile_definitions(test_kiosk_integration
+        PRIVATE
+            LANTHORN_DEFAULT_PHOSPHOR_BIN="${LANTHORN_PHOSPHOR_BIN}"
+    )
+endif()
