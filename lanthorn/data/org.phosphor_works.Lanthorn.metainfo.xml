@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Phosphor Works Team -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>org.phosphor_works.Lanthorn</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Lanthorn</name>
+  <summary>Moddable Wayland greeter for greetd and Phosphor</summary>
+  <developer id="org.phosphor_works">
+    <name>Phosphor Works Team</name>
+  </developer>
+  <description>
+    <p>
+      Lanthorn is a Wayland login greeter for greetd and the Phosphor compositor.
+      It authenticates users through greetd and launches Wayland and X11 sessions.
+    </p>
+    <p>
+      Lanthorn supports system-installed widgets, themes, layouts, and shader packs using the Phosphor Works appearance format.
+      A built-in fallback layout keeps login available when a mod fails to load.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/phosphorworks/Lanthorn</url>
+  <url type="bugtracker">https://github.com/phosphorworks/Lanthorn/issues</url>
+  <url type="vcs-browser">https://github.com/phosphorworks/Lanthorn</url>
+  <launchable type="desktop-id">org.phosphor_works.Lanthorn.desktop</launchable>
+  <provides>
+    <binary>lanthorn</binary>
+  </provides>
+  <categories>
+    <category>System</category>
+  </categories>
+  <keywords>
+    <keyword>greeter</keyword>
+    <keyword>login</keyword>
+    <keyword>greetd</keyword>
+    <keyword>wayland</keyword>
+    <keyword>phosphor</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+</component>

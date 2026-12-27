@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Phosphor Works Team
+# SPDX-License-Identifier: CC0-1.0
+[Desktop Entry]
+Type=Application
+Name=Lanthorn
+GenericName=Wayland Greeter
+Comment=Moddable Wayland greeter for greetd and Phosphor
+Exec=lanthorn
+Icon=org.phosphor_works.Lanthorn
+Terminal=false
+NoDisplay=true
+Categories=System;Qt;
+Keywords=greeter;login;greetd;wayland;phosphor;
+StartupNotify=false
+StartupWMClass=org.phosphor_works.Lanthorn
