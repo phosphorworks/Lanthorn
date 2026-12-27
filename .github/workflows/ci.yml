@@ -5,8 +5,8 @@
 # of the workspace repository (.github/workflows/cpp-ci.yml), which says what
 # each one does. This file passes only what differs here.
 #
-# phosphor-libs comes from the commit cmake/LanthornDependencies.cmake pins.
-# There is no flake yet, so the Nix jobs are off.
+# phosphor-libs comes from the commit cmake/LanthornDependencies.cmake pins,
+# and Nix builds and tests the package from flake.nix.
 
 name: CI
 
@@ -33,4 +33,14 @@ jobs:
     uses: phosphorworks/workspace/.github/workflows/cpp-ci.yml@v13
     with:
       pin-file: cmake/LanthornDependencies.cmake
-      nix: false
+      nix-timeout: 60
+      nix-verify: |
+        test -x result/bin/lanthorn || { echo "::error::the package installed no lanthorn binary"; exit 1; }
+        test -e result/share/applications/org.phosphor_works.Lanthorn.desktop || { echo "::error::the package installed no .desktop file"; exit 1; }
+        test -e result/share/metainfo/org.phosphor_works.Lanthorn.metainfo.xml || { echo "::error::the package installed no AppStream metadata"; exit 1; }
+        # The Phosphor libraries are a derivation of their own: the wrapper
+        # points Qt at their layer-shell plugin, and lanthorn loads them.
+        plugins=$(grep -a -o -E '/nix/store/[a-z0-9]{32}-phosphor-libs-[0-9a-f]{40}/lib/qt-6/plugins' result/bin/lanthorn | head -n 1)
+        test -n "$plugins" || { echo "::error::the wrapper of lanthorn names no plugin directory of phosphor-libs"; exit 1; }
+        ls "$plugins"/wayland-shell-integration/*phosphorwayland* || { echo "::error::$plugins has no layer-shell plugin"; exit 1; }
+        QT_QPA_PLATFORM=offscreen result/bin/lanthorn --version

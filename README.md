@@ -27,7 +27,7 @@ cmake --install build-release
 cmake --workflow --preset dev
 ```
 
-This command configures into `build/`, builds, and runs the tests. It needs CMake 3.25, Ninja, Qt 6.11 (including private headers), the KDE Extra CMake Modules, Wayland client libraries, and `libarchive` 3.6 or newer. The first configure downloads the pinned `phosphor-libs`.
+This command configures into `build/`, builds, and runs the tests. It needs CMake 3.25, Ninja, Qt 6.11 with private headers, and the KDE Extra CMake Modules. It also needs Wayland client libraries, `wayland-scanner`, Vulkan headers, `libarchive` 3.6 or newer, and `libpipewire` 1.0 or newer. The first configure downloads the pinned `phosphor-libs`, `phosphor-components`, `phosphor-shell-libs`, and `branding` archives.
 
 ## Documentation
 
