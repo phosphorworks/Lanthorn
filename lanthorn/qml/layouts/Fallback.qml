@@ -39,6 +39,19 @@ Item {
             sessionPicker.value = greeter.currentSessionIndex;
     }
 
+    // Writes the text of the prompt, which can be a password. Qt sends a text that a new one replaces to the
+    // accessibility bus, in plain text, so clear() comes first. But clear() keeps the text for Undo, also for another
+    // account. Only a new text ends the history.
+    function _writePrompt(text: string): void {
+        field.clear();
+        if (text !== "") {
+            field.insert(0, text);
+            return;
+        }
+        field.text = " ";
+        field.text = "";
+    }
+
     function takeFocus(): void {
         if (userField.text.trim() === "")
             userField.forceActiveFocus();
@@ -48,7 +61,7 @@ Item {
 
     Component.onCompleted: {
         if (greeter) {
-            field.text = greeter.draft;
+            _writePrompt(greeter.draft);
             _syncUserField();
             _syncSessionPicker();
         }
@@ -59,7 +72,12 @@ Item {
 
         function onDraftChanged(): void {
             if (layout.greeter && field.text !== layout.greeter.draft)
-                field.text = layout.greeter.draft;
+                layout._writePrompt(layout.greeter.draft);
+        }
+
+        // Also when the field is empty: its history can have the text of another account.
+        function onDraftWiped(): void {
+            layout._writePrompt("");
         }
 
         function onCurrentUserChanged(): void {
