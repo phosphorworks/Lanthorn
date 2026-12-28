@@ -13,9 +13,11 @@
 #include <PhosphorServiceUPower/QmlRegistration.h>
 #include <PhosphorTheme/AppearanceStore.h>
 
+#include <QAccessible>
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -623,6 +625,131 @@ private Q_SLOTS:
         QTest::keyClick(win, Qt::Key_Escape);
         QTRY_COMPARE(controller.openPanel(), QString());
         QTRY_VERIFY(promptField->hasActiveFocus());
+
+        manager.stop();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QVERIFY2(capture.warnings.isEmpty(), qPrintable(capture.warnings.join(QLatin1Char('\n'))));
+    }
+
+    void undoDoesNotBringASecretBack_data()
+    {
+        QTest::addColumn<QString>("preset");
+        QTest::addColumn<QString>("fieldName");
+        QTest::newRow("user widget") << QStringLiteral("centered") << QStringLiteral("promptField");
+        QTest::newRow("fallback") << QStringLiteral("fallback") << QStringLiteral("fallbackPromptField");
+    }
+
+    // The user deletes the text by hand. The greeter then has nothing to clear when the account changes.
+    void undoDoesNotBringASecretBack()
+    {
+        QFETCH(const QString, preset);
+        QFETCH(const QString, fieldName);
+        ScopedWarningCapture capture;
+
+        LanthornApp::GreeterAppController controller;
+        auto state = LanthornApp::ShotController::buildPresetState(preset);
+        QVERIFY(state.has_value());
+        state->captureMode = false;
+        controller.applyShotState(*state);
+
+        QQmlEngine engine;
+        LanthornApp::OutputWindowManager manager(&engine, &controller);
+        LanthornApp::OutputWindowManager::Options opts;
+        opts.forceWindowed = true;
+        opts.showWindows = true;
+        QVERIFY(manager.start(opts));
+
+        QQuickWindow* win = manager.activeWindow();
+        QVERIFY(win != nullptr);
+        controller.setActiveOutputName(win->property("outputName").toString());
+        win->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(win, 2000));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+
+        auto* field = win->findChild<QQuickItem*>(fieldName);
+        QVERIFY(field != nullptr);
+        field->setProperty("text", QString());
+        field->forceActiveFocus();
+        QTRY_VERIFY(field->hasActiveFocus());
+
+        // No comparison of a text here: a failure would write it to the log.
+        const auto isEmpty = [&] {
+            return field->property("text").toString().isEmpty() && controller.draft().isEmpty();
+        };
+        QTest::keyClick(win, Qt::Key_A);
+        QTest::keyClick(win, Qt::Key_B);
+        QVERIFY(!isEmpty());
+        QVERIFY(field->property("canUndo").toBool());
+        QTest::keyClick(win, Qt::Key_Backspace);
+        QTest::keyClick(win, Qt::Key_Backspace);
+        QVERIFY(isEmpty());
+        controller.selectUserByIndex(0);
+        QVERIFY(!field->property("canUndo").toBool());
+        QTest::keyClick(win, Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(isEmpty());
+
+        // The same for a new question.
+        QTest::keyClick(win, Qt::Key_A);
+        QTest::keyClick(win, Qt::Key_Backspace);
+        QVERIFY(field->property("canUndo").toBool());
+        Q_EMIT controller.promptChanged();
+        QVERIFY(!field->property("canUndo").toBool());
+
+        // An input method replaces the selected text, and the account changes during its composition. The input method
+        // then writes its text, or ends with no text. A cursor in that event keeps `inputMethodComposing` true.
+        const QInputMethodEvent::Attribute cursor(QInputMethodEvent::Cursor, 0, 0);
+        for (const bool commits : {true, false}) {
+            QTest::keyClick(win, Qt::Key_A);
+            QTest::keyClick(win, Qt::Key_B);
+            QVERIFY(QMetaObject::invokeMethod(field, "selectAll"));
+            QInputMethodEvent compose(QStringLiteral("x"), {});
+            QCoreApplication::sendEvent(field, &compose);
+            QVERIFY(isEmpty());
+            QVERIFY(field->property("inputMethodComposing").toBool());
+            if (commits) {
+                controller.selectUserByIndex(0);
+            }
+            QInputMethodEvent end(QString(), {cursor});
+            end.setCommitString(commits ? QStringLiteral("x") : QString());
+            QCoreApplication::sendEvent(field, &end);
+            if (!commits) {
+                controller.selectUserByIndex(0);
+                QTest::keyClick(win, Qt::Key_C);
+            }
+            QVERIFY(!isEmpty());
+            QTest::keyClick(win, Qt::Key_Z, Qt::ControlModifier);
+            QVERIFY(isEmpty());
+            controller.selectUserByIndex(0);
+        }
+
+        // The screen keyboard writes the text through the greeter, and the greeter clears it. The accessibility bus
+        // gets none of it. A single character is the one that ends the history.
+        static bool heard = false;
+        heard = false;
+        QAccessible::setActive(true);
+        const auto previous = QAccessible::installUpdateHandler([](QAccessibleEvent* event) {
+            if (event->type() != QAccessible::TextUpdated) {
+                return;
+            }
+            const auto* text = static_cast<QAccessibleTextUpdateEvent*>(event);
+            heard = heard || text->textRemoved().size() > 1 || text->textInserted().size() > 1;
+        });
+        const bool listens = QAccessible::isActive();
+        controller.setDraft(QStringLiteral("ab"));
+        controller.setDraft(QStringLiteral("abc"));
+        const bool written = field->property("text").toString() == controller.draft();
+        controller.setDraft(QString());
+        QAccessible::installUpdateHandler(previous);
+        QAccessible::setActive(false);
+        QVERIFY(listens);
+        QVERIFY(written);
+        QVERIFY(isEmpty());
+        QVERIFY(!heard);
+        QVERIFY(!field->property("canUndo").toBool());
+
+        // The field still takes text.
+        QTest::keyClick(win, Qt::Key_C);
+        QVERIFY(!isEmpty());
 
         manager.stop();
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);

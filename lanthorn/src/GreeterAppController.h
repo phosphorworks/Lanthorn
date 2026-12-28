@@ -338,6 +338,8 @@ Q_SIGNALS:
     void authExtrasChanged();
     void capsLockChanged();
     void draftChanged();
+    /// The text of the prompt belongs to a past account or question, also when the draft was empty already.
+    void draftWiped();
     void sessionsChanged();
     void currentSessionChanged();
     void keyboardsChanged();

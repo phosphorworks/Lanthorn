@@ -121,6 +121,12 @@ GreeterAppController::GreeterAppController(QObject* parent)
         Q_EMIT phaseChanged();
     });
     connect(&m_model, &LanthornCore::GreeterModel::promptChanged, this, &GreeterAppController::promptChanged);
+    connect(this, &GreeterAppController::promptChanged, this, [this]() {
+        // A text that the user typed before the question came stays.
+        if (m_draft.isEmpty()) {
+            wipeDraft();
+        }
+    });
     connect(&m_model, &LanthornCore::GreeterModel::completedPromptsChanged, this,
             &GreeterAppController::completedPromptsChanged);
     connect(&m_model, &LanthornCore::GreeterModel::messageChanged, this, &GreeterAppController::messageChanged);
@@ -1571,11 +1577,12 @@ void GreeterAppController::clearLook()
 
 void GreeterAppController::wipeDraft()
 {
-    if (m_draft.isEmpty()) {
-        return;
+    if (!m_draft.isEmpty()) {
+        LanthornCore::wipeString(m_draft);
+        Q_EMIT draftChanged();
     }
-    LanthornCore::wipeString(m_draft);
-    Q_EMIT draftChanged();
+    // A field with no text can still have the old one in its Undo history or in the composition of an input method.
+    Q_EMIT draftWiped();
 }
 
 void GreeterAppController::wipePendingManualResponse()

@@ -58,6 +58,19 @@ Item {
             field.forceActiveFocus();
     }
 
+    // Writes the text of the prompt, which can be a password. Qt sends a text that a new one replaces to the
+    // accessibility bus, in plain text, so clear() comes first. But clear() keeps the text for Undo, also for another
+    // account. Only a new text ends the history.
+    function _writePrompt(text: string): void {
+        field.clear();
+        if (text !== "") {
+            field.insert(0, text);
+            return;
+        }
+        field.text = " ";
+        field.text = "";
+    }
+
     function _refocus(): void {
         if (greeter && !greeter.captureMode)
             Qt.callLater(takeFocus);
@@ -68,7 +81,7 @@ Item {
 
     Component.onCompleted: {
         if (greeter) {
-            field.text = greeter.draft;
+            _writePrompt(greeter.draft);
             nameField.text = greeter.typedName;
         }
     }
@@ -87,7 +100,12 @@ Item {
 
         function onDraftChanged(): void {
             if (root.greeter && field.text !== root.greeter.draft)
-                field.text = root.greeter.draft;
+                root._writePrompt(root.greeter.draft);
+        }
+
+        // Also when the field is empty: its history can have the text of another account.
+        function onDraftWiped(): void {
+            root._writePrompt("");
         }
 
         function onTypedNameChanged(): void {
