@@ -14,6 +14,7 @@
 #include <PhosphorTheme/AppearanceStore.h>
 
 #include <QAccessible>
+#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -34,6 +35,8 @@
 #include <QUrl>
 #include <QtQml/QQmlExtensionPlugin>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -124,6 +127,37 @@ QList<QQuickItem*> findVisualChildrenByName(QQuickItem* root, const QString& nam
         out.append(findVisualChildrenByName(child, name));
     }
     return out;
+}
+
+// The first visible item below root whose property has the value.
+QQuickItem* findVisibleItem(QQuickItem* root, const char* property, const QString& value)
+{
+    for (QQuickItem* child : root->childItems()) {
+        if (!child->isVisible()) {
+            continue;
+        }
+        if (child->property(property).toString() == value) {
+            return child;
+        }
+        if (QQuickItem* found = findVisibleItem(child, property, value)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+// The contrast of two colors, as WCAG defines it: from 1 to 21.
+double contrastOf(const QColor& a, const QColor& b)
+{
+    const auto luminance = [](const QColor& color) {
+        const auto linear = [](double c) {
+            return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+    };
+    const double la = luminance(a);
+    const double lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
 }
 
 class FakeGreetdServer : public QObject
@@ -956,6 +990,103 @@ private Q_SLOTS:
             QCOMPARE(rendered.size(), QSize(1280, 800));
             QVERIFY2(capture.warnings.isEmpty(), qPrintable(capture.warnings.join(QLatin1Char('\n'))));
         }
+    }
+
+    void aCaptureShowsTheSelectedSessionAfterItsFade_data()
+    {
+        QTest::addColumn<QString>("scheme");
+        QTest::newRow("dark") << QStringLiteral("dark");
+        QTest::newRow("light") << QStringLiteral("light");
+    }
+
+    // The name of the selected session fades to the color that is readable on the accent.
+    void aCaptureShowsTheSelectedSessionAfterItsFade()
+    {
+        QFETCH(QString, scheme);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+
+        LanthornApp::ShotOptions shot;
+        shot.preset = QStringLiteral("fallback");
+        shot.outputPath = temp.filePath(QStringLiteral("fallback.png"));
+        shot.scheme = scheme;
+        const auto res = LanthornApp::ShotController::renderShot(shot);
+        QVERIFY2(res.has_value(), qPrintable(res.error_or(QString())));
+        const QImage image(shot.outputPath);
+        QCOMPARE(image.size(), shot.size);
+
+        // A window with the same state tells where the name is.
+        LanthornApp::GreeterAppController controller;
+        const auto state = LanthornApp::ShotController::buildPresetState(shot.preset);
+        QVERIFY(state.has_value());
+        controller.applyShotState(*state);
+        QQmlEngine engine;
+        LanthornApp::OutputWindowManager manager(&engine, &controller);
+        LanthornApp::OutputWindowManager::Options opts;
+        opts.colorScheme = scheme;
+        opts.forceWindowed = true;
+        opts.fallbackWindowSize = shot.size;
+        opts.showWindows = true;
+        opts.followInputActivation = false;
+        QVERIFY(manager.start(opts));
+        QQuickWindow* win = manager.activeWindow();
+        QVERIFY(win != nullptr);
+        controller.setActiveOutputName(win->property("outputName").toString());
+        win->resize(shot.size);
+        QTRY_VERIFY(win->findChild<QQuickItem*>(QStringLiteral("fallbackSessionPicker")) != nullptr);
+        auto* picker = win->findChild<QQuickItem*>(QStringLiteral("fallbackSessionPicker"));
+        const QString session =
+            state->sessions.at(state->currentSessionIndex).toMap().value(QStringLiteral("name")).toString();
+        QVERIFY(!session.isEmpty());
+        QTRY_VERIFY(findVisibleItem(picker, "text", session) != nullptr);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        const QQuickItem* name = findVisibleItem(picker, "text", session);
+        const QRect area = name->mapRectToScene(QRectF(0, 0, name->width(), name->height())).toAlignedRect();
+        QVERIFY(!area.isEmpty() && image.rect().contains(area));
+
+        const QColor fill = image.pixelColor(area.topLeft());
+        double contrast = 1;
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            for (int x = area.left(); x <= area.right(); ++x) {
+                contrast = std::max(contrast, contrastOf(image.pixelColor(x, y), fill));
+            }
+        }
+        QVERIFY2(contrast >= 3, qPrintable(QString::number(contrast)));
+        manager.stop();
+    }
+
+    void theTextsWithACountHaveASingularAndAPlural()
+    {
+        LanthornApp::GreeterAppController controller;
+        auto state = LanthornApp::ShotController::buildPresetState(QStringLiteral("auth-error"));
+        QVERIFY(state.has_value());
+        QQmlEngine engine;
+        LanthornApp::OutputWindowManager manager(&engine, &controller);
+        LanthornApp::OutputWindowManager::Options opts;
+        opts.forceWindowed = true;
+        opts.showWindows = true;
+        controller.applyShotState(*state);
+        QVERIFY(manager.start(opts));
+        QQuickWindow* win = manager.activeWindow();
+        QVERIFY(win != nullptr);
+        controller.setActiveOutputName(win->property("outputName").toString());
+
+        QTRY_VERIFY(findVisibleItem(win->contentItem(), "text", QStringLiteral("2 attempts left")) != nullptr);
+        state->attemptsLeft = 1;
+        state->activeOutputName = win->property("outputName").toString();
+        controller.applyShotState(*state);
+        QTRY_VERIFY(findVisibleItem(win->contentItem(), "text", QStringLiteral("1 attempt left")) != nullptr);
+
+        controller.setPage(QStringLiteral("all"));
+        const QString search = QStringLiteral("Search %1 accounts").arg(state->users.size());
+        QTRY_VERIFY(findVisibleItem(win->contentItem(), "placeholderText", search) != nullptr);
+        state->users = state->users.first(1);
+        state->currentUserIndex = 0;
+        controller.applyShotState(*state);
+        controller.setPage(QStringLiteral("all"));
+        QTRY_VERIFY(findVisibleItem(win->contentItem(), "placeholderText", QStringLiteral("Search 1 account"))
+                    != nullptr);
+        manager.stop();
     }
 
     void screenKeyboardTypesDraftAndTypedNameAndSubmitsWithoutStealingFocus()

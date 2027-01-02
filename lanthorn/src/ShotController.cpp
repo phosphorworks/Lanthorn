@@ -9,13 +9,18 @@
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QImage>
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QTime>
+#include <QTimer>
 
 #include <algorithm>
+#include <chrono>
+#include <utility>
 
 namespace LanthornApp {
 
@@ -106,6 +111,29 @@ ShotState baseShotState()
     state.animated = false;
     state.captureMode = true;
     return state;
+}
+
+// Gives the picture of the window after its fades and springs end: two pictures with a pause between them are equal.
+// A picture that always changes, such as one with a Spinner, is taken at the limit.
+QImage grabSettledWindow(QQuickWindow* window)
+{
+    constexpr std::chrono::milliseconds pause{50};
+    constexpr std::chrono::milliseconds limit{3000};
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QImage image = window->grabWindow();
+    while (!image.isNull() && elapsed.durationElapsed() < limit) {
+        QEventLoop loop;
+        QTimer::singleShot(pause, &loop, &QEventLoop::quit);
+        loop.exec();
+        QImage next = window->grabWindow();
+        if (next == image) {
+            break;
+        }
+        image = std::move(next);
+    }
+    return image;
 }
 
 } // namespace
@@ -264,7 +292,7 @@ std::expected<void, QString> ShotController::renderShot(const ShotOptions& optio
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     }
 
-    const QImage image = window->grabWindow();
+    const QImage image = grabSettledWindow(window);
     if (image.isNull()) {
         return std::unexpected(QStringLiteral("grabWindow() returned a null image"));
     }
