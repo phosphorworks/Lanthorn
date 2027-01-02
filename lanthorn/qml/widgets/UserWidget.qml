@@ -335,7 +335,7 @@ Item {
                     id: search
 
                     width: parent.width - allBack.width - parent.spacing
-                    placeholderText: qsTr("Search %n account(s)", "", root._users.length)
+                    placeholderText: root._users.length === 1 ? qsTr("Search 1 account") : qsTr("Search %n accounts", "", root._users.length)
                 }
             }
 
@@ -554,7 +554,10 @@ Item {
                 visible: !root._locked && root.greeter !== null && root.greeter.attemptsLeft >= 0
                 iconName: "warning"
                 tone: "warning"
-                text: qsTr("%n attempt(s) left", "", root.greeter ? root.greeter.attemptsLeft : 0)
+                text: {
+                    const left = root.greeter ? root.greeter.attemptsLeft : 0;
+                    return left === 1 ? qsTr("1 attempt left") : qsTr("%n attempts left", "", left);
+                }
             }
         }
 
